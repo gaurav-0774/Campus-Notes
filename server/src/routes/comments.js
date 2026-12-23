@@ -4,16 +4,9 @@ import { requireAuth } from "../middleware/auth.js";
 import { Comment } from "../models/Comment.js";
 import { Post } from "../models/Post.js";
 import { Report, REPORT_REASONS } from "../models/Report.js";
+import { ensureDbReady } from "../utils/http.js";
 
 const router = express.Router();
-
-function ensureDbReady(res) {
-  if (mongoose.connection.readyState !== 1) {
-    res.status(503).json({ message: "Database is currently unavailable." });
-    return false;
-  }
-  return true;
-}
 
 router.post("/:id/report", requireAuth, async (req, res, next) => {
   try {

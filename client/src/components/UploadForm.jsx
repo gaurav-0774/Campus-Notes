@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getFriendlyError, logDevError } from "../utils/errors.js";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const ALLOWED_TYPES = new Set([
@@ -107,7 +108,8 @@ export default function UploadForm({
       try {
         await onQueueOffline(payload);
       } catch (err) {
-        setError(err?.message || "Could not save to offline outbox.");
+        logDevError("Queue offline upload", err);
+        setError(getFriendlyError(err));
       } finally {
         setSubmitting(false);
       }
@@ -130,6 +132,7 @@ export default function UploadForm({
       const data = await createPostFn(formData);
       onUploaded(data.post);
     } catch (err) {
+      logDevError("Upload post", err);
       if (err?.name === "ApiUnreachableError") {
         // Fallback smoothly into offline outbox if connection dropped mid-submit
         if (!navigator.onLine) {
@@ -137,13 +140,14 @@ export default function UploadForm({
             await onQueueOffline(payload);
             return;
           } catch (queueErr) {
-            setError(queueErr?.message || "Could not queue upload offline.");
+            logDevError("Fallback offline outbox", queueErr);
+            setError(getFriendlyError(queueErr));
             return;
           }
         }
-        onApiUnreachable(err.message);
+        onApiUnreachable(getFriendlyError(err));
       } else {
-        setError(err?.message || "Upload failed. Please try again.");
+        setError(getFriendlyError(err));
       }
     } finally {
       setSubmitting(false);

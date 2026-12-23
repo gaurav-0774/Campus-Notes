@@ -11,7 +11,14 @@ import {
   toggleHideAdminPost,
   toggleRoleAdminUser,
 } from "../api/api.js";
+import {
+  FRIENDLY_FORBIDDEN_MESSAGE,
+  getFriendlyError,
+  getFriendlyErrorMeta,
+  logDevError,
+} from "../utils/errors.js";
 import ConfirmModal from "./ConfirmModal.jsx";
+import StatusCard from "./StatusCard.jsx";
 
 export default function AdminPage({
   currentUser,
@@ -23,22 +30,22 @@ export default function AdminPage({
   const [activeTab, setActiveTab] = useState("reports"); // "reports" | "posts" | "users"
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(true);
-  const [statsError, setStatsError] = useState("");
+  const [statsError, setStatsError] = useState(null);
 
   const [reports, setReports] = useState([]);
   const [commentReports, setCommentReports] = useState([]);
   const [reportsLoading, setReportsLoading] = useState(true);
-  const [reportsError, setReportsError] = useState("");
+  const [reportsError, setReportsError] = useState(null);
 
   const [postSearch, setPostSearch] = useState("");
   const [adminPosts, setAdminPosts] = useState([]);
   const [postsLoading, setPostsLoading] = useState(false);
-  const [postsError, setPostsError] = useState("");
+  const [postsError, setPostsError] = useState(null);
 
   const [userSearch, setUserSearch] = useState("");
   const [adminUsers, setAdminUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(false);
-  const [usersError, setUsersError] = useState("");
+  const [usersError, setUsersError] = useState(null);
 
   const [confirmAction, setConfirmAction] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -47,15 +54,16 @@ export default function AdminPage({
 
   const loadDashboard = useCallback(async () => {
     setStatsLoading(true);
-    setStatsError("");
+    setStatsError(null);
     try {
       const data = await fetchAdminStats();
       setStats(data);
     } catch (err) {
+      logDevError("Admin stats", err);
       if (err?.name === "ApiUnreachableError") {
-        onApiUnreachable(err.message);
+        onApiUnreachable(getFriendlyError(err));
       } else {
-        setStatsError(err?.message || "Failed to load admin dashboard.");
+        setStatsError(getFriendlyErrorMeta(err));
       }
     } finally {
       setStatsLoading(false);
@@ -64,16 +72,17 @@ export default function AdminPage({
 
   const loadReports = useCallback(async () => {
     setReportsLoading(true);
-    setReportsError("");
+    setReportsError(null);
     try {
       const data = await fetchAdminReports();
       setReports(data.reports || []);
       setCommentReports(data.commentReports || []);
     } catch (err) {
+      logDevError("Admin reports", err);
       if (err?.name === "ApiUnreachableError") {
-        onApiUnreachable(err.message);
+        onApiUnreachable(getFriendlyError(err));
       } else {
-        setReportsError(err?.message || "Failed to load pending reports.");
+        setReportsError(getFriendlyErrorMeta(err));
       }
     } finally {
       setReportsLoading(false);
@@ -83,15 +92,16 @@ export default function AdminPage({
   const loadPosts = useCallback(
     async (query = "") => {
       setPostsLoading(true);
-      setPostsError("");
+      setPostsError(null);
       try {
         const data = await fetchAdminPosts(query);
         setAdminPosts(data.posts || []);
       } catch (err) {
+        logDevError("Admin posts", err);
         if (err?.name === "ApiUnreachableError") {
-          onApiUnreachable(err.message);
+          onApiUnreachable(getFriendlyError(err));
         } else {
-          setPostsError(err?.message || "Failed to load posts.");
+          setPostsError(getFriendlyErrorMeta(err));
         }
       } finally {
         setPostsLoading(false);
@@ -103,15 +113,16 @@ export default function AdminPage({
   const loadUsers = useCallback(
     async (query = "") => {
       setUsersLoading(true);
-      setUsersError("");
+      setUsersError(null);
       try {
         const data = await fetchAdminUsers(query);
         setAdminUsers(data.users || []);
       } catch (err) {
+        logDevError("Admin users", err);
         if (err?.name === "ApiUnreachableError") {
-          onApiUnreachable(err.message);
+          onApiUnreachable(getFriendlyError(err));
         } else {
-          setUsersError(err?.message || "Failed to load users.");
+          setUsersError(getFriendlyErrorMeta(err));
         }
       } finally {
         setUsersLoading(false);
@@ -144,17 +155,15 @@ export default function AdminPage({
 
   if (!isAdmin) {
     return (
-      <div className="status-banner error" role="alert">
-        <h1 className="status-title">Access Denied</h1>
-        <p className="status-text">
-          You need administrator permissions to view the Admin Panel.
-        </p>
-        <div style={{ marginTop: "12px" }}>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onBack}>
-            Back to Feed
-          </button>
-        </div>
-      </div>
+      <StatusCard
+        error={{
+          title: "Access restricted",
+          message: FRIENDLY_FORBIDDEN_MESSAGE,
+          isNotFound: false,
+        }}
+        onGoFeed={onBack}
+        asPage
+      />
     );
   }
 
@@ -167,7 +176,8 @@ export default function AdminPage({
       if (activeTab === "posts") loadPosts(postSearch);
       if (activeTab === "users") loadUsers(userSearch);
     } catch (err) {
-      onToast(err?.message || "Moderation action failed.", "error");
+      logDevError("Admin report action", err);
+      onToast(getFriendlyError(err), "error");
     } finally {
       setActionBusy(false);
       setConfirmAction(null);
@@ -208,7 +218,8 @@ export default function AdminPage({
         await loadUsers(userSearch);
       }
     } catch (err) {
-      onToast(err?.message || "Admin action failed.", "error");
+      logDevError("Admin confirm action", err);
+      onToast(getFriendlyError(err), "error");
     } finally {
       setActionBusy(false);
       setConfirmAction(null);
@@ -224,7 +235,8 @@ export default function AdminPage({
       onToast(data.post.isHidden ? "Post hidden from feed." : "Post unhidden.");
       await Promise.all([loadReports(), loadDashboard()]);
     } catch (err) {
-      onToast(err?.message || "Failed to update visibility.", "error");
+      logDevError("Admin toggle visibility", err);
+      onToast(getFriendlyError(err), "error");
     }
   }
 
@@ -251,17 +263,7 @@ export default function AdminPage({
             ))}
           </div>
         ) : statsError ? (
-          <div className="status-banner error compact" style={{ marginBottom: 0 }}>
-            <p className="status-text">{statsError}</p>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              style={{ marginTop: "8px" }}
-              onClick={loadDashboard}
-            >
-              Retry
-            </button>
-          </div>
+          <StatusCard compact error={statsError} onRetry={loadDashboard} />
         ) : stats ? (
           <div className="admin-stats-grid">
             <div className="stat-box">
@@ -327,17 +329,7 @@ export default function AdminPage({
             <p className="muted">Loading pending reports...</p>
           </div>
         ) : reportsError ? (
-          <div className="status-banner error">
-            <p className="status-text">{reportsError}</p>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              style={{ marginTop: "10px" }}
-              onClick={loadReports}
-            >
-              Retry
-            </button>
-          </div>
+          <StatusCard error={reportsError} onRetry={loadReports} />
         ) : reports.length === 0 && commentReports.length === 0 ? (
           <section className="card empty-state">
             <h2 className="empty-title">No pending reports</h2>
@@ -541,9 +533,10 @@ export default function AdminPage({
               <p className="muted">Loading posts...</p>
             </div>
           ) : postsError ? (
-            <div className="status-banner error">
-              <p className="status-text">{postsError}</p>
-            </div>
+            <StatusCard
+              error={postsError}
+              onRetry={() => loadPosts(postSearch)}
+            />
           ) : adminPosts.length === 0 ? (
             <section className="card empty-state">
               <h2 className="empty-title">No posts found</h2>
@@ -620,9 +613,10 @@ export default function AdminPage({
               <p className="muted">Loading users...</p>
             </div>
           ) : usersError ? (
-            <div className="status-banner error">
-              <p className="status-text">{usersError}</p>
-            </div>
+            <StatusCard
+              error={usersError}
+              onRetry={() => loadUsers(userSearch)}
+            />
           ) : adminUsers.length === 0 ? (
             <section className="card empty-state">
               <h2 className="empty-title">No users found</h2>

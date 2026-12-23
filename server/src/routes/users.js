@@ -9,19 +9,10 @@ import {
 import { Post } from "../models/Post.js";
 import { User } from "../models/User.js";
 import { asTrimmedString, formatPost, formatPublicProfile } from "../utils/formatters.js";
+import { ensureDbReady } from "../utils/http.js";
 import { deleteStoredFile, saveUploadedFile } from "../utils/storage.js";
 
 const router = express.Router();
-
-function ensureDbReady(res) {
-  if (mongoose.connection.readyState !== 1) {
-    res
-      .status(503)
-      .json({ message: "Database is currently unavailable. Please try again." });
-    return false;
-  }
-  return true;
-}
 
 router.get("/me", requireAuth, async (req, res, next) => {
   try {
@@ -264,7 +255,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
     if (!ensureDbReady(res)) return;
 
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: "Invalid user ID." });
+      return res.status(404).json({ message: "Not found" });
     }
 
     const user = await User.findById(req.params.id)
@@ -272,7 +263,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
       .lean();
 
     if (!user) {
-      return res.status(404).json({ message: "Student profile not found." });
+      return res.status(404).json({ message: "Not found" });
     }
 
     const posts = await Post.find({

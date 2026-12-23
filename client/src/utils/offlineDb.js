@@ -1,4 +1,5 @@
 import { openDB } from "idb";
+import { logDevError } from "./errors.js";
 
 const DB_NAME = "campusnotes-offline";
 const DB_VERSION = 1;
@@ -44,14 +45,18 @@ function isQuotaError(error) {
 }
 
 function normalizeIdbError(error, fallbackMessage) {
+  logDevError("Offline storage", error);
   if (isQuotaError(error)) {
     const quotaErr = new Error(
-      "Offline storage quota exceeded. Remove some offline files to free space."
+      "Offline storage is full. Remove some saved offline files to free space."
     );
     quotaErr.name = "QuotaExceededError";
+    quotaErr.isFriendly = true;
     return quotaErr;
   }
-  return error instanceof Error ? error : new Error(fallbackMessage);
+  const friendlyErr = new Error(fallbackMessage);
+  friendlyErr.isFriendly = true;
+  return friendlyErr;
 }
 
 // ---------- Offline Reading Store ----------

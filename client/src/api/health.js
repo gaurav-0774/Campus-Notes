@@ -1,3 +1,5 @@
+import { FRIENDLY_GENERIC_MESSAGE, logDevError } from "../utils/errors.js";
+
 export const API_URL =
   import.meta.env.VITE_API_URL?.replace(/\/+$/, "") ||
   "http://localhost:5000/api";
@@ -5,9 +7,10 @@ export const API_URL =
 export const SERVER_ORIGIN = API_URL.replace(/\/api$/, "");
 
 export class ApiUnreachableError extends Error {
-  constructor(message) {
+  constructor(message = FRIENDLY_GENERIC_MESSAGE) {
     super(message);
     this.name = "ApiUnreachableError";
+    this.isFriendly = true;
   }
 }
 
@@ -20,7 +23,7 @@ export class ApiError extends Error {
 }
 
 /**
- * Checks whether the backend API and MongoDB are reachable.
+ * Checks whether the backend API service is available.
  */
 export async function checkApiHealth() {
   const controller = new AbortController();
@@ -33,14 +36,15 @@ export async function checkApiHealth() {
 
     const data = await response.json().catch(() => null);
 
-    if (!response.ok) {
+    if (!response.ok || data?.status !== "ok") {
+      logDevError("API health check unhealthy", {
+        status: response.status,
+        data,
+      });
       return {
         reachable: true,
         healthy: false,
-        message:
-          data?.db === "disconnected"
-            ? "API server is running, but MongoDB is disconnected. Check server/.env and MongoDB Atlas access."
-            : `API returned status ${response.status}.`,
+        message: FRIENDLY_GENERIC_MESSAGE,
         data,
       };
     }
@@ -48,17 +52,15 @@ export async function checkApiHealth() {
     return {
       reachable: true,
       healthy: true,
-      message: "API and database are connected.",
+      message: "ok",
       data,
     };
   } catch (error) {
-    const isTimeout = error?.name === "AbortError";
+    logDevError("API health check unreachable", error);
     return {
       reachable: false,
       healthy: false,
-      message: isTimeout
-        ? `Request to CampusNotes API (${API_URL}) timed out. Please ensure the backend server is running.`
-        : `Cannot reach the CampusNotes API at ${API_URL}. Please start the backend server and refresh.`,
+      message: FRIENDLY_GENERIC_MESSAGE,
       data: null,
     };
   } finally {

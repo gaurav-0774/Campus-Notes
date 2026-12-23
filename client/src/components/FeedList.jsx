@@ -1,4 +1,5 @@
 import PostCard from "./PostCard.jsx";
+import StatusCard from "./StatusCard.jsx";
 
 export function FeedSkeleton() {
   return (
@@ -61,17 +62,7 @@ export default function FeedList({
   }
 
   if (error) {
-    return (
-      <div className="status-banner error" role="alert">
-        <h2 className="status-title">Could not load feed</h2>
-        <p className="status-text">{error}</p>
-        <div style={{ marginTop: "12px" }}>
-          <button type="button" className="btn btn-primary" onClick={onRetry}>
-            Try Again
-          </button>
-        </div>
-      </div>
-    );
+    return <StatusCard error={error} onRetry={onRetry} />;
   }
 
   if (!posts.length) {

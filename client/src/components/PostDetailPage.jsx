@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { getFriendlyError, logDevError } from "../utils/errors.js";
 import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
 import { FeedSkeleton } from "./FeedList.jsx";
 import PostCard from "./PostCard.jsx";
+import StatusCard from "./StatusCard.jsx";
 
 export default function PostDetailPage({
   post,
@@ -62,18 +64,12 @@ export default function PostDetailPage({
 
   if (error) {
     return (
-      <div className="status-banner error" role="alert">
-        <h2 className="status-title">Could not load post</h2>
-        <p className="status-text">{error}</p>
-        <div className="profile-action-row" style={{ marginTop: "12px" }}>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onRetry}>
-            Retry
-          </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
-            Back to Feed
-          </button>
-        </div>
-      </div>
+      <StatusCard
+        error={error}
+        onRetry={onRetry}
+        onGoFeed={onBack}
+        asPage
+      />
     );
   }
 
@@ -107,7 +103,8 @@ export default function PostDetailPage({
       await onAddComment(post.id, trimmed);
       setCommentText("");
     } catch (err) {
-      setCommentError(err?.message || "Failed to add comment.");
+      logDevError("Add comment", err);
+      setCommentError(getFriendlyError(err));
     } finally {
       setSubmitting(false);
     }

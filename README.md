@@ -144,7 +144,7 @@ Expected response when MongoDB is connected:
 ## API Endpoints
 
 ### Health & Auth
-- `GET /api/health` — Returns `{ status: "ok", db: "connected" }` when database is connected
+- `GET /api/health` — Returns `{ status: "ok" }` when the service is ready
 - `POST /api/auth/signup` — Register student account (`name`, `email`, `password`, `course`, `year`) [rate-limited]
 - `POST /api/auth/login` — Authenticate and receive a JWT (blocks banned users with `403`) [rate-limited]
 - `GET /api/auth/me` — Get current logged-in student (JWT required)

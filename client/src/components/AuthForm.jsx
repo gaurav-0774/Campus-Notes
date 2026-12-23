@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { getFriendlyError, logDevError } from "../utils/errors.js";
 
 const YEAR_OPTIONS = [
   "1st Year",
@@ -75,10 +76,11 @@ export default function AuthForm({
 
       onAuthSuccess(data.token, data.user, mode);
     } catch (err) {
+      logDevError("Authentication", err);
       if (err?.name === "ApiUnreachableError") {
-        onApiUnreachable(err.message);
+        onApiUnreachable(getFriendlyError(err));
       } else {
-        setError(err?.message || "Authentication failed. Please try again.");
+        setError(getFriendlyError(err, { isAuthForm: true }));
       }
     } finally {
       setSubmitting(false);

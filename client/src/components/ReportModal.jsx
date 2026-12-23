@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getFriendlyError, logDevError } from "../utils/errors.js";
 
 const REPORT_REASONS = [
   "Spam",
@@ -49,7 +50,8 @@ export default function ReportModal({ target, onSubmit, onCancel }) {
     try {
       await onSubmit(target, { reason, note: trimmedNote });
     } catch (err) {
-      setError(err?.message || "Failed to submit report.");
+      logDevError("Submit report", err);
+      setError(getFriendlyError(err));
       setSubmitting(false);
     }
   }

@@ -1,5 +1,6 @@
 import Avatar from "./Avatar.jsx";
 import FeedList, { FeedSkeleton } from "./FeedList.jsx";
+import StatusCard from "./StatusCard.jsx";
 
 function formatMemberSince(isoDate) {
   if (!isoDate) return "";
@@ -47,18 +48,12 @@ export default function PublicProfilePage({
 
   if (error) {
     return (
-      <div className="status-banner error" role="alert">
-        <h2 className="status-title">Could not load profile</h2>
-        <p className="status-text">{error}</p>
-        <div className="profile-action-row" style={{ marginTop: "12px" }}>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onRetry}>
-            Retry
-          </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
-            Back to Feed
-          </button>
-        </div>
-      </div>
+      <StatusCard
+        error={error}
+        onRetry={onRetry}
+        onGoFeed={onBack}
+        asPage
+      />
     );
   }
 

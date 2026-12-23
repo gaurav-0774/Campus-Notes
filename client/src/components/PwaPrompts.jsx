@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useRegisterSW } from "virtual:pwa-register/react";
+import { logDevError } from "../utils/errors.js";
 
 export default function PwaPrompts() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
@@ -16,7 +17,7 @@ export default function PwaPrompts() {
     updateServiceWorker,
   } = useRegisterSW({
     onRegisterError(error) {
-      console.error("Service worker registration error:", error);
+      logDevError("Service worker registration", error);
     },
   });
 

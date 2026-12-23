@@ -10,6 +10,7 @@ import { Post, POST_TYPES } from "../models/Post.js";
 import { Report, REPORT_REASONS } from "../models/Report.js";
 import { User } from "../models/User.js";
 import { asTrimmedString, formatComment, formatPost, normalizeTags } from "../utils/formatters.js";
+import { ensureDbReady } from "../utils/http.js";
 import {
   deleteStoredFile,
   saveUploadedFile,
@@ -25,21 +26,13 @@ const VISIBLE_POST_FILTER = {
   isHidden: { $ne: true },
 };
 
-function ensureDbReady(res) {
-  if (mongoose.connection.readyState !== 1) {
-    res.status(503).json({ message: "Database is currently unavailable." });
-    return false;
-  }
-  return true;
-}
-
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function findOwnedPost(req, res, actionLabel) {
+async function findOwnedPost(req, res, _actionLabel) {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-    res.status(400).json({ message: "Invalid post ID." });
+    res.status(404).json({ message: "Post not found." });
     return null;
   }
 
@@ -51,7 +44,7 @@ async function findOwnedPost(req, res, actionLabel) {
 
   if (!post.uploader.equals(req.user._id)) {
     res.status(403).json({
-      message: `You are not allowed to ${actionLabel} another student's post.`,
+      message: "You don't have permission to do that.",
     });
     return null;
   }
@@ -266,7 +259,7 @@ router.get("/:id", optionalAuth, async (req, res, next) => {
     if (!ensureDbReady(res)) return;
 
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: "Invalid post ID." });
+      return res.status(404).json({ message: "Post not found." });
     }
 
     const post = await Post.findById(req.params.id)
@@ -585,7 +578,7 @@ router.get("/:id/comments", optionalAuth, async (req, res, next) => {
     if (!ensureDbReady(res)) return;
 
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: "Invalid post ID." });
+      return res.status(404).json({ message: "Post not found." });
     }
 
     const post = await Post.findById(req.params.id)
@@ -671,7 +664,7 @@ router.post("/:id/comments", requireAuth, async (req, res, next) => {
 router.get("/:id/download", async (req, res, next) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: "Invalid post ID." });
+      return res.status(404).json({ message: "Post not found." });
     }
 
     const post = await Post.findById(req.params.id).lean();
@@ -691,7 +684,10 @@ router.get("/:id/download", async (req, res, next) => {
       console.error(
         `Remote file fetch failed (${remoteResponse.status}) for ${post._id}`
       );
-      return res.status(502).json({ message: "Unable to download remote file." });
+      return res.status(502).json({
+        message:
+          "We're having trouble loading this right now. Please try again in a moment.",
+      });
     }
 
     const arrayBuffer = await remoteResponse.arrayBuffer();
@@ -713,7 +709,7 @@ router.get("/:id/download", async (req, res, next) => {
     return res.send(Buffer.from(arrayBuffer));
   } catch (error) {
     if (error.code === "ENOENT") {
-      return res.status(404).json({ message: "Uploaded file not found on disk." });
+      return res.status(404).json({ message: "Not found" });
     }
     return next(error);
   }

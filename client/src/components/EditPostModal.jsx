@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getFriendlyError, logDevError } from "../utils/errors.js";
 
 export default function EditPostModal({
   post,
@@ -59,7 +60,8 @@ export default function EditPostModal({
         tags: parsedTags,
       });
     } catch (err) {
-      setError(err?.message || "Failed to update post.");
+      logDevError("Edit post", err);
+      setError(getFriendlyError(err));
       setSaving(false);
     }
   }

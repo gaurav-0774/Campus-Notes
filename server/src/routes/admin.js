@@ -6,19 +6,12 @@ import { Post } from "../models/Post.js";
 import { Report } from "../models/Report.js";
 import { User } from "../models/User.js";
 import { formatAdminUser, formatPost } from "../utils/formatters.js";
+import { ensureDbReady } from "../utils/http.js";
 import { deleteStoredFile } from "../utils/storage.js";
 
 const router = express.Router();
 
 router.use(requireAuth, requireAdmin);
-
-function ensureDbReady(res) {
-  if (mongoose.connection.readyState !== 1) {
-    res.status(503).json({ message: "Database is currently unavailable." });
-    return false;
-  }
-  return true;
-}
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

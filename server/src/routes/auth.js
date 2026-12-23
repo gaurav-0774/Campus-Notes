@@ -6,6 +6,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { authLimiter } from "../middleware/security.js";
 import { User } from "../models/User.js";
 import { asTrimmedString } from "../utils/formatters.js";
+import { ensureDbReady } from "../utils/http.js";
 
 const router = express.Router();
 
@@ -15,16 +16,6 @@ function signToken(userId) {
     throw new Error("JWT_SECRET is not configured on the server.");
   }
   return jwt.sign({ userId }, secret, { expiresIn: "7d" });
-}
-
-function ensureDbReady(res) {
-  if (mongoose.connection.readyState !== 1) {
-    res
-      .status(503)
-      .json({ message: "Database is currently unavailable. Please try again." });
-    return false;
-  }
-  return true;
 }
 
 router.post("/signup", authLimiter, async (req, res, next) => {

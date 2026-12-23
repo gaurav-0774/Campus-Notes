@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { getFriendlyError, logDevError } from "../utils/errors.js";
 import Avatar from "./Avatar.jsx";
 import ConfirmModal from "./ConfirmModal.jsx";
 import FeedList from "./FeedList.jsx";
+import StatusCard from "./StatusCard.jsx";
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 const ALLOWED_AVATAR_TYPES = new Set([
@@ -194,10 +196,11 @@ export default function ProfilePage({
       setRemoveAvatar(false);
       setShowEditProfile(false);
     } catch (err) {
+      logDevError("Update profile", err);
       if (err?.name === "ApiUnreachableError") {
-        onApiUnreachable(err.message);
+        onApiUnreachable(getFriendlyError(err));
       } else {
-        setProfileFormError(err?.message || "Failed to update profile.");
+        setProfileFormError(getFriendlyError(err));
       }
     } finally {
       setProfileSaving(false);
@@ -224,10 +227,11 @@ export default function ProfilePage({
       setNewPassword("");
       setShowChangePassword(false);
     } catch (err) {
+      logDevError("Change password", err);
       if (err?.name === "ApiUnreachableError") {
-        onApiUnreachable(err.message);
+        onApiUnreachable(getFriendlyError(err));
       } else {
-        setPasswordError(err?.message || "Failed to update password.");
+        setPasswordError(getFriendlyError(err));
       }
     } finally {
       setPasswordSaving(false);
@@ -248,19 +252,7 @@ export default function ProfilePage({
             <div className="skeleton skeleton-line short" />
           </div>
         ) : profileError ? (
-          <div className="status-banner error compact" role="alert" style={{ marginBottom: 0 }}>
-            <h2 className="status-title">Could not load profile</h2>
-            <p className="status-text">{profileError}</p>
-            <div style={{ marginTop: "12px" }}>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={onRetryProfile}
-              >
-                Retry
-              </button>
-            </div>
-          </div>
+          <StatusCard compact error={profileError} onRetry={onRetryProfile} />
         ) : (
           <>
             <div className="profile-top">
@@ -374,7 +366,9 @@ export default function ProfilePage({
                   </div>
 
                   {isFailed && item.errorMessage ? (
-                    <p className="outbox-error-text">{item.errorMessage}</p>
+                    <p className="outbox-error-text">
+                      {getFriendlyError(item.errorMessage)}
+                    </p>
                   ) : null}
 
                   <div className="outbox-actions">

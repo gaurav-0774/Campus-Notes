@@ -43,7 +43,18 @@ import PublicProfilePage from "./components/PublicProfilePage.jsx";
 import PwaPrompts from "./components/PwaPrompts.jsx";
 import ReportModal from "./components/ReportModal.jsx";
 import SavedPage from "./components/SavedPage.jsx";
+import StatusCard from "./components/StatusCard.jsx";
 import UploadForm from "./components/UploadForm.jsx";
+import {
+  FRIENDLY_GENERIC_MESSAGE,
+  FRIENDLY_GENERIC_TITLE,
+  FRIENDLY_NOT_FOUND_MESSAGE,
+  FRIENDLY_NOT_FOUND_TITLE,
+  FRIENDLY_OFFLINE_BANNER,
+  getFriendlyError,
+  getFriendlyErrorMeta,
+  logDevError,
+} from "./utils/errors.js";
 import {
   addOutboxItem,
   clearOfflinePosts,
@@ -63,22 +74,28 @@ import {
 } from "./utils/offlineDb.js";
 
 function parseRoute(pathname) {
-  if (pathname === "/profile") return { name: "profile" };
-  if (pathname === "/admin") return { name: "admin" };
-  if (pathname === "/saved") return { name: "saved" };
-  if (pathname === "/offline") return { name: "offline" };
-  if (pathname === "/upload") return { name: "upload" };
-  if (pathname === "/login") return { name: "auth", mode: "login" };
-  if (pathname === "/signup") return { name: "auth", mode: "signup" };
-  const userMatch = pathname.match(/^\/user\/([^/]+)$/);
+  const cleanPath =
+    pathname && pathname.length > 1
+      ? pathname.replace(/\/+$/, "")
+      : pathname || "/";
+
+  if (cleanPath === "/" || cleanPath === "") return { name: "feed" };
+  if (cleanPath === "/profile") return { name: "profile" };
+  if (cleanPath === "/admin") return { name: "admin" };
+  if (cleanPath === "/saved") return { name: "saved" };
+  if (cleanPath === "/offline") return { name: "offline" };
+  if (cleanPath === "/upload") return { name: "upload" };
+  if (cleanPath === "/login") return { name: "auth", mode: "login" };
+  if (cleanPath === "/signup") return { name: "auth", mode: "signup" };
+  const userMatch = cleanPath.match(/^\/user\/([^/]+)$/);
   if (userMatch) {
     return { name: "public-profile", userId: decodeURIComponent(userMatch[1]) };
   }
-  const postMatch = pathname.match(/^\/post\/([^/]+)$/);
+  const postMatch = cleanPath.match(/^\/post\/([^/]+)$/);
   if (postMatch) {
     return { name: "post-detail", postId: decodeURIComponent(postMatch[1]) };
   }
-  return { name: "feed" };
+  return { name: "not-found" };
 }
 
 function sortNewestFirst(list) {
@@ -171,12 +188,12 @@ export default function App() {
   const [feedHasMore, setFeedHasMore] = useState(false);
   const [postsLoading, setPostsLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [postsError, setPostsError] = useState("");
+  const [postsError, setPostsError] = useState(null);
 
   // Saved posts state
   const [savedPosts, setSavedPosts] = useState([]);
   const [savedLoading, setSavedLoading] = useState(false);
-  const [savedError, setSavedError] = useState("");
+  const [savedError, setSavedError] = useState(null);
 
   // Offline reading library state
   const [offlineItems, setOfflineItems] = useState([]);
@@ -201,24 +218,24 @@ export default function App() {
     activePosts: 0,
   });
   const [profileLoading, setProfileLoading] = useState(false);
-  const [profileError, setProfileError] = useState("");
+  const [profileError, setProfileError] = useState(null);
   const [profileTab, setProfileTab] = useState("active");
   const [myActivePosts, setMyActivePosts] = useState([]);
   const [myArchivedPosts, setMyArchivedPosts] = useState([]);
   const [myPostsLoading, setMyPostsLoading] = useState(false);
-  const [myPostsError, setMyPostsError] = useState("");
+  const [myPostsError, setMyPostsError] = useState(null);
 
   // Public profile state (/user/:id)
   const [publicUser, setPublicUser] = useState(null);
   const [publicPosts, setPublicPosts] = useState([]);
   const [publicLoading, setPublicLoading] = useState(false);
-  const [publicError, setPublicError] = useState("");
+  const [publicError, setPublicError] = useState(null);
 
   // Post detail & comments state (/post/:id)
   const [detailPost, setDetailPost] = useState(null);
   const [detailComments, setDetailComments] = useState([]);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState("");
+  const [detailError, setDetailError] = useState(null);
 
   // Modals & toast
   const [editingPost, setEditingPost] = useState(null);
@@ -352,7 +369,7 @@ export default function App() {
         setLoadingMore(true);
       } else {
         setPostsLoading(true);
-        setPostsError("");
+        setPostsError(null);
       }
 
       if (!navigator.onLine) {
@@ -415,6 +432,7 @@ export default function App() {
         }
       } catch (err) {
         if (reqId !== feedReqIdRef.current) return;
+        logDevError("Load feed", err);
         if (err?.name === "ApiUnreachableError") {
           const cached = await getCachedFeedPages();
           if (cached?.posts?.length && !navigator.onLine) {
@@ -422,12 +440,12 @@ export default function App() {
             setFeedTotal(cached.posts.length);
             setFeedHasMore(false);
           } else {
-            markApiUnreachable(err.message);
+            markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           }
         } else if (append) {
-          showToast(err?.message || "Failed to load more posts.", "error");
+          showToast(getFriendlyError(err), "error");
         } else {
-          setPostsError(err?.message || "Failed to load posts.");
+          setPostsError(getFriendlyErrorMeta(err));
         }
       } finally {
         if (reqId === feedReqIdRef.current) {
@@ -442,21 +460,27 @@ export default function App() {
   const loadSavedPostsData = useCallback(async () => {
     const reqId = ++savedReqIdRef.current;
     setSavedLoading(true);
-    setSavedError("");
+    setSavedError(null);
     try {
       const data = await fetchSavedPosts();
       if (reqId !== savedReqIdRef.current) return;
       setSavedPosts(data.posts || []);
     } catch (err) {
       if (reqId !== savedReqIdRef.current) return;
+      logDevError("Load saved posts", err);
       if (err?.name === "ApiUnreachableError") {
         if (navigator.onLine) {
-          markApiUnreachable(err.message);
+          markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
         } else {
-          setSavedError("Saved bookmarks cannot be fetched while offline.");
+          setSavedError({
+            status: null,
+            isNotFound: false,
+            title: "You're offline",
+            message: FRIENDLY_OFFLINE_BANNER,
+          });
         }
       } else {
-        setSavedError(err?.message || "Failed to load saved posts.");
+        setSavedError(getFriendlyErrorMeta(err));
       }
     } finally {
       if (reqId === savedReqIdRef.current) {
@@ -469,12 +493,12 @@ export default function App() {
     const reqId = ++profileReqIdRef.current;
     if (!navigator.onLine) {
       setProfileLoading(false);
-      setProfileError("");
+      setProfileError(null);
       return;
     }
 
     setProfileLoading(true);
-    setProfileError("");
+    setProfileError(null);
     try {
       const meData = await fetchMyProfile();
       if (reqId !== profileReqIdRef.current) return;
@@ -489,12 +513,13 @@ export default function App() {
       );
     } catch (err) {
       if (reqId !== profileReqIdRef.current) return;
+      logDevError("Load profile header", err);
       if (err?.name === "ApiUnreachableError") {
         if (navigator.onLine) {
-          markApiUnreachable(err.message);
+          markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
         }
       } else {
-        setProfileError(err?.message || "Failed to load profile header.");
+        setProfileError(getFriendlyErrorMeta(err));
       }
     } finally {
       if (reqId === profileReqIdRef.current) {
@@ -512,7 +537,7 @@ export default function App() {
       }
 
       setMyPostsLoading(true);
-      setMyPostsError("");
+      setMyPostsError(null);
       try {
         const data = await fetchMyPosts(status);
         if (reqId !== myPostsReqIdRef.current) return;
@@ -523,12 +548,13 @@ export default function App() {
         }
       } catch (err) {
         if (reqId !== myPostsReqIdRef.current) return;
+        logDevError("Load profile posts", err);
         if (err?.name === "ApiUnreachableError") {
           if (navigator.onLine) {
-            markApiUnreachable(err.message);
+            markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           }
         } else {
-          setMyPostsError(err?.message || "Failed to load your posts.");
+          setMyPostsError(getFriendlyErrorMeta(err));
         }
       } finally {
         if (reqId === myPostsReqIdRef.current) {
@@ -543,7 +569,7 @@ export default function App() {
     async (targetUserId) => {
       const reqId = ++publicReqIdRef.current;
       setPublicLoading(true);
-      setPublicError("");
+      setPublicError(null);
       try {
         const data = await fetchUserProfile(targetUserId);
         if (reqId !== publicReqIdRef.current) return;
@@ -551,14 +577,21 @@ export default function App() {
         setPublicPosts(data.posts || []);
       } catch (err) {
         if (reqId !== publicReqIdRef.current) return;
+        logDevError("Load public profile", err);
         if (err?.name === "ApiUnreachableError") {
           if (navigator.onLine) {
-            markApiUnreachable(err.message);
+            markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           } else {
-            setPublicError("Student profiles require an internet connection.");
+            setPublicError({
+              status: null,
+              isNotFound: false,
+              title: "You're offline",
+              message:
+                "Connect to the internet to view this student's profile.",
+            });
           }
         } else {
-          setPublicError(err?.message || "Failed to load student profile.");
+          setPublicError(getFriendlyErrorMeta(err));
         }
       } finally {
         if (reqId === publicReqIdRef.current) {
@@ -573,7 +606,7 @@ export default function App() {
     async (targetPostId) => {
       const reqId = ++detailReqIdRef.current;
       setDetailLoading(true);
-      setDetailError("");
+      setDetailError(null);
 
       if (!navigator.onLine) {
         try {
@@ -589,7 +622,13 @@ export default function App() {
             setDetailPost(offlineEntry.post);
             setDetailComments([]);
           } else {
-            setDetailError("This post is not available offline.");
+            setDetailError({
+              status: null,
+              isNotFound: false,
+              title: "You're offline",
+              message:
+                "This post isn't saved for offline reading yet.",
+            });
           }
         } finally {
           if (reqId === detailReqIdRef.current) {
@@ -610,16 +649,17 @@ export default function App() {
         await savePostDetailCache(postData.post, commentsData.comments || []);
       } catch (err) {
         if (reqId !== detailReqIdRef.current) return;
+        logDevError("Load post detail", err);
         if (err?.name === "ApiUnreachableError") {
           const cachedDetail = await getCachedPostDetail(targetPostId);
           if (cachedDetail?.post && !navigator.onLine) {
             setDetailPost(cachedDetail.post);
             setDetailComments(cachedDetail.comments || []);
           } else {
-            markApiUnreachable(err.message);
+            markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           }
         } else {
-          setDetailError(err?.message || "Failed to load post details.");
+          setDetailError(getFriendlyErrorMeta(err));
         }
       } finally {
         if (reqId === detailReqIdRef.current) {
@@ -683,9 +723,10 @@ export default function App() {
             }
           } catch (err) {
             failedCount += 1;
+            logDevError("Sync outbox item", err);
             await updateOutboxItem(item.id, {
               status: "failed",
-              errorMessage: err?.message || "Upload failed.",
+              errorMessage: getFriendlyError(err),
             });
           }
         }
@@ -752,13 +793,14 @@ export default function App() {
         setUser(me.user);
         setStoredUser(me.user);
       } catch (err) {
+        logDevError("Fetch current user", err);
         if (err?.name === "ApiUnreachableError") {
-          markApiUnreachable(err.message);
+          markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           setAuthChecking(false);
           return;
         }
         if (err?.status === 403 && /suspended/i.test(err?.message || "")) {
-          showToast(err.message, "error");
+          showToast(getFriendlyError(err), "error");
         }
         setStoredToken("");
         setStoredUser(null);
@@ -841,7 +883,12 @@ export default function App() {
     if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "saved" || !userId) return undefined;
     if (!isOnline) {
-      setSavedError("Saved bookmarks cannot be loaded while offline. Visit Offline for downloaded files.");
+      setSavedError({
+        status: null,
+        isNotFound: false,
+        title: "You're offline",
+        message: FRIENDLY_OFFLINE_BANNER,
+      });
       setSavedLoading(false);
       return undefined;
     }
@@ -1048,9 +1095,9 @@ export default function App() {
     setMyActivePosts([]);
     setMyArchivedPosts([]);
     setProfileStats({ totalPosts: 0, archivedPosts: 0, activePosts: 0 });
-    setProfileError("");
-    setMyPostsError("");
-    setSavedError("");
+    setProfileError(null);
+    setMyPostsError(null);
+    setSavedError(null);
     navigate("/", { replace: true });
     showToast("You have been logged out.");
   }
@@ -1110,12 +1157,14 @@ export default function App() {
       }
       showToast("Your pending notes were uploaded");
     } catch (err) {
+      logDevError("Retry outbox item", err);
+      const friendlyMsg = getFriendlyError(err);
       await updateOutboxItem(item.id, {
         status: "failed",
-        errorMessage: err?.message || "Upload failed.",
+        errorMessage: friendlyMsg,
       });
       await refreshOutbox(userId);
-      showToast(err?.message || "Retry failed.", "error");
+      showToast(friendlyMsg, "error");
     }
   }
 
@@ -1139,10 +1188,8 @@ export default function App() {
       await refreshOfflineLibrary();
       showToast("Saved for offline reading!");
     } catch (err) {
-      showToast(
-        err?.message || "Failed to save file for offline reading.",
-        "error"
-      );
+      logDevError("Save offline", err);
+      showToast(getFriendlyError(err), "error");
     } finally {
       setOfflineProgressMap((prev) => {
         const next = { ...prev };
@@ -1224,9 +1271,10 @@ export default function App() {
       setPublicPosts(snapshot.pub);
       setDetailPost(snapshot.detail);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       } else {
-        showToast(err?.message || "Failed to update like.", "error");
+        logDevError("Toggle like", err);
+        showToast(getFriendlyError(err), "error");
       }
     }
   }
@@ -1289,9 +1337,10 @@ export default function App() {
       setPublicPosts(snapshot.pub);
       setDetailPost(snapshot.detail);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       } else {
-        showToast(err?.message || "Failed to update bookmark.", "error");
+        logDevError("Toggle save", err);
+        showToast(getFriendlyError(err), "error");
       }
     }
   }
@@ -1306,8 +1355,9 @@ export default function App() {
       }));
       showToast("Comment posted!");
     } catch (err) {
+      logDevError("Add comment", err);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       }
       throw err;
     }
@@ -1338,9 +1388,10 @@ export default function App() {
       setPosts(snapshotFeed);
       setSavedPosts(snapshotSaved);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       } else {
-        showToast(err?.message || "Failed to delete comment.", "error");
+        logDevError("Delete comment", err);
+        showToast(getFriendlyError(err), "error");
       }
     }
   }
@@ -1412,9 +1463,10 @@ export default function App() {
       setPublicPosts(snapshot.pub);
       setDetailPost(snapshot.detail);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       } else {
-        showToast(err?.message || "Failed to update post.", "error");
+        logDevError("Edit post", err);
+        showToast(getFriendlyError(err), "error");
       }
     }
   }
@@ -1486,9 +1538,10 @@ export default function App() {
       setDetailPost(snapshot.detail);
       setProfileStats(snapshot.stats);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       } else {
-        showToast(err?.message || "Could not update archive status.", "error");
+        logDevError("Toggle archive", err);
+        showToast(getFriendlyError(err), "error");
       }
     }
   }
@@ -1603,9 +1656,10 @@ export default function App() {
       setDetailPost(snapshot.detail);
       setProfileStats(snapshot.stats);
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
       } else {
-        showToast(err?.message || "Failed to delete post.", "error");
+        logDevError("Delete post", err);
+        showToast(getFriendlyError(err), "error");
       }
     } finally {
       setDeleteLoading(false);
@@ -1710,7 +1764,7 @@ export default function App() {
 
         {!isOnline ? (
           <div className="offline-banner" role="status">
-            <span>You are offline. Showing saved content.</span>
+            <span>{FRIENDLY_OFFLINE_BANNER}</span>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -1745,30 +1799,26 @@ export default function App() {
             <p className="muted">Connecting to the college notes feed</p>
           </div>
         ) : isApiDownWhileOnline ? (
-          <div className="status-banner error" role="alert">
-            <h1 className="status-title">
-              {apiStatus.reachable ? "Database Unavailable" : "API Unreachable"}
-            </h1>
-            <p className="status-text">{apiStatus.message}</p>
-            <div className="profile-action-row" style={{ marginTop: "14px" }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={initializeApp}
-              >
-                Retry Connection
-              </button>
-              {offlineStats.count > 0 ? (
+          <StatusCard
+            error={{
+              isNotFound: false,
+              title: FRIENDLY_GENERIC_TITLE,
+              message: FRIENDLY_GENERIC_MESSAGE,
+            }}
+            onRetry={initializeApp}
+            secondaryAction={
+              offlineStats.count > 0 ? (
                 <button
                   type="button"
-                  className="btn btn-secondary"
+                  className="btn btn-secondary btn-sm"
                   onClick={() => handleOpenOfflineLibrary("")}
                 >
                   Open Offline Library ({offlineStats.count})
                 </button>
-              ) : null}
-            </div>
-          </div>
+              ) : null
+            }
+            asPage
+          />
         ) : showAuthScreen ? (
           <AuthForm
             key={authMode}
@@ -1939,6 +1989,16 @@ export default function App() {
                 window.location.pathname
               )
             }
+          />
+        ) : route.name === "not-found" ? (
+          <StatusCard
+            error={{
+              isNotFound: true,
+              title: FRIENDLY_NOT_FOUND_TITLE,
+              message: FRIENDLY_NOT_FOUND_MESSAGE,
+            }}
+            onGoFeed={() => navigate("/")}
+            asPage
           />
         ) : (
           <div className="profile-stack">

@@ -1,4 +1,9 @@
 import {
+  FRIENDLY_GENERIC_MESSAGE,
+  FRIENDLY_NOT_FOUND_MESSAGE,
+  logDevError,
+} from "../utils/errors.js";
+import {
   API_URL,
   ApiError,
   ApiUnreachableError,
@@ -64,8 +69,11 @@ async function request(path, options = {}) {
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
+      if (response.status >= 500) {
+        logDevError(`API ${response.status} on ${path}`, data);
+      }
       throw new ApiError(
-        data?.message || `Request failed with status ${response.status}.`,
+        data?.message || FRIENDLY_GENERIC_MESSAGE,
         response.status
       );
     }
@@ -75,12 +83,8 @@ async function request(path, options = {}) {
     if (error instanceof ApiError) {
       throw error;
     }
-    const isTimeout = error?.name === "AbortError";
-    throw new ApiUnreachableError(
-      isTimeout
-        ? `Request timed out while contacting ${API_URL}.`
-        : `CampusNotes API at ${API_URL} is unreachable. Please check that the server is running.`
-    );
+    logDevError(`Network error on ${path}`, error);
+    throw new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE);
   } finally {
     clearTimeout(timeoutId);
   }
@@ -292,38 +296,52 @@ export function getDownloadUrl(postId) {
  * Downloads a post attachment as a Blob while reporting progress (0..100).
  */
 export async function downloadPostBlobWithProgress(post, onProgress) {
-  const response = await fetch(getDownloadUrl(post.id));
-  if (!response.ok) {
-    throw new Error(`Unable to download file (status ${response.status}).`);
-  }
-
-  const contentLength =
-    Number(response.headers.get("content-length")) || post.fileSize || 0;
-  const mimeType =
-    post.mimeType ||
-    response.headers.get("content-type") ||
-    "application/octet-stream";
-
-  if (!response.body?.getReader) {
-    const blob = await response.blob();
-    onProgress?.(100);
-    return blob;
-  }
-
-  const reader = response.body.getReader();
-  const chunks = [];
-  let received = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.byteLength;
-    if (contentLength > 0) {
-      onProgress?.(Math.min(99, Math.round((received / contentLength) * 100)));
+  try {
+    const response = await fetch(getDownloadUrl(post.id));
+    if (!response.ok) {
+      logDevError(`Offline download failed (${response.status})`, post.id);
+      throw new ApiError(
+        response.status === 404
+          ? FRIENDLY_NOT_FOUND_MESSAGE
+          : FRIENDLY_GENERIC_MESSAGE,
+        response.status
+      );
     }
-  }
 
-  onProgress?.(100);
-  return new Blob(chunks, { type: mimeType });
+    const contentLength =
+      Number(response.headers.get("content-length")) || post.fileSize || 0;
+    const mimeType =
+      post.mimeType ||
+      response.headers.get("content-type") ||
+      "application/octet-stream";
+
+    if (!response.body?.getReader) {
+      const blob = await response.blob();
+      onProgress?.(100);
+      return blob;
+    }
+
+    const reader = response.body.getReader();
+    const chunks = [];
+    let received = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      if (contentLength > 0) {
+        onProgress?.(Math.min(99, Math.round((received / contentLength) * 100)));
+      }
+    }
+
+    onProgress?.(100);
+    return new Blob(chunks, { type: mimeType });
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error;
+    }
+    logDevError("Offline download network error", error);
+    throw new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE);
+  }
 }

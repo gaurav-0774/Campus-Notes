@@ -1,5 +1,6 @@
 import jwt from "jsonwebtoken";
 import { User } from "../models/User.js";
+import { FRIENDLY_SERVER_ERROR } from "../utils/http.js";
 
 /**
  * Verifies the JWT Bearer token, attaches req.user, and rejects banned accounts.
@@ -10,21 +11,22 @@ export async function requireAuth(req, res, next) {
     if (!authHeader.startsWith("Bearer ")) {
       return res
         .status(401)
-        .json({ message: "Authentication required. Please log in." });
+        .json({ message: "Please log in to continue." });
     }
 
     const token = authHeader.slice(7).trim();
     if (!token) {
       return res
         .status(401)
-        .json({ message: "Authentication required. Please log in." });
+        .json({ message: "Please log in to continue." });
     }
 
     const secret = process.env.JWT_SECRET;
     if (!secret) {
+      console.error("Server config error: JWT_SECRET is missing.");
       return res
         .status(500)
-        .json({ message: "Server authentication configuration error." });
+        .json({ message: FRIENDLY_SERVER_ERROR });
     }
 
     const decoded = jwt.verify(token, secret);
@@ -33,7 +35,7 @@ export async function requireAuth(req, res, next) {
     if (!user) {
       return res
         .status(401)
-        .json({ message: "Session is no longer valid. Please log in again." });
+        .json({ message: "Please log in to continue." });
     }
 
     if (user.isBanned) {
@@ -51,7 +53,7 @@ export async function requireAuth(req, res, next) {
     ) {
       return res
         .status(401)
-        .json({ message: "Invalid or expired session. Please log in again." });
+        .json({ message: "Please log in to continue." });
     }
     return next(error);
   }
@@ -63,7 +65,7 @@ export async function requireAuth(req, res, next) {
 export function requireAdmin(req, res, next) {
   if (!req.user || req.user.role !== "admin") {
     return res.status(403).json({
-      message: "Admin access required.",
+      message: "You don't have permission to do that.",
     });
   }
   return next();
