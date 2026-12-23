@@ -4,6 +4,7 @@ import express from "express";
 import fs from "fs";
 import mongoose from "mongoose";
 import multer from "multer";
+import { isCloudinaryConfigured } from "./config/cloudinary.js";
 import { connectDB } from "./config/db.js";
 import {
   apiLimiter,
@@ -22,21 +23,38 @@ import { UPLOADS_DIR } from "./utils/storage.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
+const isProduction = process.env.NODE_ENV === "production";
 
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+app.set("trust proxy", 1);
+
+if (!isProduction) {
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+}
 
 app.use(helmetMiddleware);
 
-const allowedOrigins = Array.from(
-  new Set(
-    [
+const clientUrlOrigins = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+
+const devOrigins = isProduction
+  ? []
+  : [
       "http://localhost:5173",
       "http://127.0.0.1:5173",
       "http://localhost:4173",
       "http://127.0.0.1:4173",
-      process.env.CLIENT_URL,
-    ].filter(Boolean)
-  )
+    ];
+
+const allowedOrigins = Array.from(
+  new Set([
+    ...clientUrlOrigins,
+    ...devOrigins,
+    "https://localhost",
+    "capacitor://localhost",
+    "http://localhost",
+  ])
 );
 
 app.use(
@@ -60,7 +78,9 @@ app.use(express.json({ limit: "100kb" }));
 app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 app.use(sanitizeInputs);
 
-app.use("/uploads", express.static(UPLOADS_DIR));
+if (!isProduction) {
+  app.use("/uploads", express.static(UPLOADS_DIR));
+}
 
 app.get("/api/health", async (_req, res) => {
   if (mongoose.connection.readyState !== 1) {
@@ -187,6 +207,21 @@ app.use((err, req, res, _next) => {
 });
 
 async function startServer() {
+  if (isProduction) {
+    if (!isCloudinaryConfigured()) {
+      console.error(
+        "Production startup error: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET are required when NODE_ENV=production."
+      );
+      process.exit(1);
+    }
+    if (!process.env.JWT_SECRET?.trim()) {
+      console.error(
+        "Production startup error: JWT_SECRET is required when NODE_ENV=production."
+      );
+      process.exit(1);
+    }
+  }
+
   const connected = await connectDB();
   if (connected) {
     await Promise.all([Post.syncIndexes(), Report.syncIndexes()]).catch(
@@ -195,8 +230,8 @@ async function startServer() {
       }
     );
   }
-  app.listen(PORT, () => {
-    console.log(`Server listening on http://localhost:${PORT}`);
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

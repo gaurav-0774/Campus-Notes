@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      injectRegister: null,
       registerType: "prompt",
       includeAssets: [
         "icons/icon-192x192.png",

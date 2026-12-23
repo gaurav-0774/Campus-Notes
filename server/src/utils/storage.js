@@ -41,6 +41,14 @@ export async function saveUploadedFile(file, folder = "campusnotes") {
     };
   }
 
+  if (process.env.NODE_ENV === "production") {
+    const err = new Error(
+      "Cloudinary credentials are required in production."
+    );
+    err.status = 500;
+    throw err;
+  }
+
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
   const ext = sanitizeExtension(file.originalname, file.mimetype);
   const storedFileName = `${Date.now()}-${crypto.randomUUID()}${ext}`;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
+import { isNativeApp, saveAndOpenBlobNatively } from "../utils/native.js";
 import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
 import { FeedSkeleton } from "./FeedList.jsx";
@@ -156,6 +157,30 @@ export default function PostDetailPage({
                 alt={post.title}
                 className="offline-viewer-image"
               />
+            </div>
+          ) : isNativeApp() ? (
+            <div className="offline-pdf-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={async () => {
+                  try {
+                    await saveAndOpenBlobNatively(
+                      offlineRecord.fileBlob,
+                      offlineRecord.fileName || post.fileName,
+                      offlineRecord.mimeType || post.mimeType
+                    );
+                  } catch (err) {
+                    window.dispatchEvent(
+                      new CustomEvent("campusnotes:toast", {
+                        detail: { message: getFriendlyError(err), type: "error" },
+                      })
+                    );
+                  }
+                }}
+              >
+                Open PDF
+              </button>
             </div>
           ) : (
             <iframe

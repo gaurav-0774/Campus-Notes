@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { getFriendlyError } from "../utils/errors.js";
+import { isNativeApp, saveAndOpenBlobNatively } from "../utils/native.js";
 import ConfirmModal from "./ConfirmModal.jsx";
 
 function formatBytes(bytes) {
@@ -46,6 +48,35 @@ export default function OfflinePage({
   }
 
   const isImage = activeItem?.mimeType?.startsWith("image/");
+  const nativeApp = isNativeApp();
+
+  async function handleOpenNativeOffline(saveCopy = false) {
+    if (!activeItem?.fileBlob) return;
+    try {
+      await saveAndOpenBlobNatively(
+        activeItem.fileBlob,
+        activeItem.fileName,
+        activeItem.mimeType,
+        {
+          saveCopy,
+          dialogTitle: saveCopy ? "Save file" : "Open file",
+        }
+      );
+      if (saveCopy) {
+        window.dispatchEvent(
+          new CustomEvent("campusnotes:toast", {
+            detail: { message: "File saved to device.", type: "success" },
+          })
+        );
+      }
+    } catch (err) {
+      window.dispatchEvent(
+        new CustomEvent("campusnotes:toast", {
+          detail: { message: getFriendlyError(err), type: "error" },
+        })
+      );
+    }
+  }
 
   return (
     <div className="profile-stack">
@@ -109,6 +140,43 @@ export default function OfflinePage({
                 alt={activeItem.post?.title || activeItem.fileName}
                 className="offline-viewer-image"
               />
+              {nativeApp ? (
+                <div className="offline-pdf-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => handleOpenNativeOffline(false)}
+                  >
+                    Open / Share
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => handleOpenNativeOffline(true)}
+                  >
+                    Save Copy
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : nativeApp ? (
+            <div className="offline-pdf-wrap">
+              <div className="offline-pdf-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => handleOpenNativeOffline(false)}
+                >
+                  Open PDF
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleOpenNativeOffline(true)}
+                >
+                  Save Copy
+                </button>
+              </div>
             </div>
           ) : (
             <div className="offline-pdf-wrap">

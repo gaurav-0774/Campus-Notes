@@ -43,6 +43,10 @@ export function setStoredUser(user) {
 }
 
 async function request(path, options = {}) {
+  if (!API_URL) {
+    throw new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE);
+  }
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
 
@@ -285,6 +289,7 @@ export function toggleRoleAdminUser(userId) {
 export function resolveFileUrl(fileUrl) {
   if (!fileUrl) return "";
   if (/^https?:\/\//i.test(fileUrl)) return fileUrl;
+  if (!SERVER_ORIGIN) return fileUrl;
   return `${SERVER_ORIGIN}${fileUrl.startsWith("/") ? "" : "/"}${fileUrl}`;
 }
 

@@ -1,8 +1,9 @@
+import { Capacitor } from "@capacitor/core";
 import { useEffect, useState } from "react";
 import { useRegisterSW } from "virtual:pwa-register/react";
 import { logDevError } from "../utils/errors.js";
 
-export default function PwaPrompts() {
+function WebPwaPrompts() {
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [isInstalled, setIsInstalled] = useState(() =>
     typeof window !== "undefined"
@@ -107,4 +108,14 @@ export default function PwaPrompts() {
       ) : null}
     </>
   );
+}
+
+/**
+ * Skips web service worker registration inside Capacitor native containers.
+ */
+export default function PwaPrompts() {
+  if (Capacitor.isNativePlatform()) {
+    return null;
+  }
+  return <WebPwaPrompts />;
 }

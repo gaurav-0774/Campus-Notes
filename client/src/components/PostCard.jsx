@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { getDownloadUrl, resolveFileUrl } from "../api/api.js";
+import {
+  downloadPostBlobWithProgress,
+  getDownloadUrl,
+  resolveFileUrl,
+} from "../api/api.js";
+import { getFriendlyError } from "../utils/errors.js";
+import {
+  isNativeApp,
+  openUrlNatively,
+  saveAndOpenBlobNatively,
+} from "../utils/native.js";
 import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
 
@@ -30,7 +40,9 @@ export default function PostCard({
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [nativeDownloading, setNativeDownloading] = useState(false);
   const menuRef = useRef(null);
+  const nativeApp = isNativeApp();
 
   useEffect(() => {
     if (!menuOpen) return undefined;
@@ -87,6 +99,44 @@ export default function PostCard({
     if (!isOnline) return;
     if (uploaderId && onOpenUser) {
       onOpenUser(uploaderId);
+    }
+  }
+
+  async function handleNativeView() {
+    if (!isOnline || !fileUrl) return;
+    try {
+      await openUrlNatively(fileUrl);
+    } catch (err) {
+      window.dispatchEvent(
+        new CustomEvent("campusnotes:toast", {
+          detail: { message: getFriendlyError(err), type: "error" },
+        })
+      );
+    }
+  }
+
+  async function handleNativeDownload() {
+    if (!isOnline || nativeDownloading) return;
+    setNativeDownloading(true);
+    try {
+      const blob = await downloadPostBlobWithProgress(post);
+      await saveAndOpenBlobNatively(blob, post.fileName, post.mimeType, {
+        saveCopy: true,
+        dialogTitle: "Open or save note",
+      });
+      window.dispatchEvent(
+        new CustomEvent("campusnotes:toast", {
+          detail: { message: "Saved to device.", type: "success" },
+        })
+      );
+    } catch (err) {
+      window.dispatchEvent(
+        new CustomEvent("campusnotes:toast", {
+          detail: { message: getFriendlyError(err), type: "error" },
+        })
+      );
+    } finally {
+      setNativeDownloading(false);
     }
   }
 
@@ -213,6 +263,9 @@ export default function PostCard({
               if (!isOnline && isOfflineSaved && onOpenOffline) {
                 e.preventDefault();
                 onOpenOffline(post.id);
+              } else if (nativeApp) {
+                e.preventDefault();
+                handleNativeView();
               }
             }}
           >
@@ -234,6 +287,9 @@ export default function PostCard({
               if (!isOnline && isOfflineSaved && onOpenOffline) {
                 e.preventDefault();
                 onOpenOffline(post.id);
+              } else if (nativeApp) {
+                e.preventDefault();
+                handleNativeView();
               }
             }}
           >
@@ -427,7 +483,14 @@ export default function PostCard({
                 aria-disabled={!isOnline}
                 title={!isOnline ? offlineDisabledTitle : undefined}
                 onClick={(e) => {
-                  if (!isOnline) e.preventDefault();
+                  if (!isOnline) {
+                    e.preventDefault();
+                    return;
+                  }
+                  if (nativeApp) {
+                    e.preventDefault();
+                    handleNativeView();
+                  }
                 }}
               >
                 <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
@@ -436,23 +499,40 @@ export default function PostCard({
                 </svg>
                 View
               </a>
-              <a
-                href={downloadUrl}
-                download={post.fileName}
-                className={`btn btn-primary action-btn ${!isOnline ? "disabled-link" : ""}`}
-                aria-disabled={!isOnline}
-                title={!isOnline ? offlineDisabledTitle : undefined}
-                onClick={(e) => {
-                  if (!isOnline) e.preventDefault();
-                }}
-              >
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                Download
-              </a>
+              {nativeApp ? (
+                <button
+                  type="button"
+                  className="btn btn-primary action-btn"
+                  disabled={!isOnline || nativeDownloading}
+                  title={!isOnline ? offlineDisabledTitle : undefined}
+                  onClick={handleNativeDownload}
+                >
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  {nativeDownloading ? "Saving..." : "Download"}
+                </button>
+              ) : (
+                <a
+                  href={downloadUrl}
+                  download={post.fileName}
+                  className={`btn btn-primary action-btn ${!isOnline ? "disabled-link" : ""}`}
+                  aria-disabled={!isOnline}
+                  title={!isOnline ? offlineDisabledTitle : undefined}
+                  onClick={(e) => {
+                    if (!isOnline) e.preventDefault();
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  Download
+                </a>
+              )}
             </>
           )}
         </div>

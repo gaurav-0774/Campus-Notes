@@ -40,11 +40,14 @@ export async function connectDB() {
     });
   }
 
+  const isProduction = process.env.NODE_ENV === "production";
+  const timeoutMs = isProduction ? 10000 : 5000;
+
   connectingPromise = (async () => {
     try {
       await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 3000,
-        connectTimeoutMS: 3000,
+        serverSelectionTimeoutMS: timeoutMs,
+        connectTimeoutMS: timeoutMs,
       });
       console.log("MongoDB connected");
       return true;

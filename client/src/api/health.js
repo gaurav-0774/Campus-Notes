@@ -1,10 +1,18 @@
 import { FRIENDLY_GENERIC_MESSAGE, logDevError } from "../utils/errors.js";
 
-export const API_URL =
-  import.meta.env.VITE_API_URL?.replace(/\/+$/, "") ||
-  "http://localhost:5000/api";
+const rawApiUrl = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, "");
 
-export const SERVER_ORIGIN = API_URL.replace(/\/api$/, "");
+if (import.meta.env.PROD && !rawApiUrl) {
+  console.error(
+    "CampusNotes configuration error: VITE_API_URL is required in production builds."
+  );
+}
+
+export const API_URL = import.meta.env.PROD
+  ? rawApiUrl || ""
+  : rawApiUrl || "http://localhost:5000/api";
+
+export const SERVER_ORIGIN = API_URL ? API_URL.replace(/\/api$/, "") : "";
 
 export class ApiUnreachableError extends Error {
   constructor(message = FRIENDLY_GENERIC_MESSAGE) {
@@ -26,6 +34,15 @@ export class ApiError extends Error {
  * Checks whether the backend API service is available.
  */
 export async function checkApiHealth() {
+  if (!API_URL) {
+    return {
+      reachable: false,
+      healthy: false,
+      message: FRIENDLY_GENERIC_MESSAGE,
+      data: null,
+    };
+  }
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 6000);
 

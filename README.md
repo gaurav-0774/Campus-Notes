@@ -185,3 +185,55 @@ Expected response when MongoDB is connected:
 - `GET /api/admin/users?search=` — Search users with post counts (never returns password hashes or emails)
 - `PATCH /api/admin/users/:id/ban` — Ban or unban a user (cannot ban self)
 - `PATCH /api/admin/users/:id/role` — Promote or demote a user's admin role (cannot change own role)
+
+---
+
+## Build the Android app
+
+CampusNotes packages the React + Vite frontend with **Capacitor** inside `client/android`. The same codebase supports both the web PWA (`npm run build`) and the native Android app (`npm run build:app`).
+
+### 1. Configure Mobile API URL (`client/.env.app`)
+Set `VITE_API_URL` in `client/.env.app` before running an app build:
+```env
+# Local Wi-Fi dev example (replace with your laptop's Wi-Fi IPv4 address):
+VITE_API_URL=http://YOUR_LAPTOP_IP:5000/api
+```
+Ensure the backend is running (`server/` listens on `0.0.0.0:5000`) and Windows Defender Firewall allows inbound TCP traffic on port `5000` over your Private Wi-Fi network:
+```powershell
+New-NetFirewallRule -DisplayName "CampusNotes API (5000)" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow -Profile Private
+```
+
+### 2. Debug APK (Local Testing)
+1. Build and sync web assets into Android:
+   ```bash
+   cd client
+   npm run build:app
+   ```
+2. Open the Android project in Android Studio:
+   ```bash
+   npm run open:android
+   ```
+3. In Android Studio:
+   - Wait for **Gradle Sync** to finish.
+   - Click **Build** -> **Build Bundle(s) / APK(s)** -> **Build APK(s)**.
+   - Or via terminal: `cd client/android && .\gradlew assembleDebug`.
+4. Output APK location:
+   - `client/android/app/build/outputs/apk/debug/app-debug.apk`
+
+### 3. Signed Release APK (Production)
+> **Important Security Note:** Before building a production release APK, update `client/.env.app` to use an `https://` API URL, remove `android:usesCleartextTraffic="true"` from `client/android/app/src/main/AndroidManifest.xml`, and set `"cleartext": false` / `"allowMixedContent": false` in `client/capacitor.config.json`.
+
+1. Rebuild and sync with your production HTTPS URL:
+   ```bash
+   cd client
+   npm run build:app
+   ```
+2. Create an upload/signing keystore once (keep this file and passwords private):
+   ```bash
+   keytool -genkey -v -keystore campusnotes-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias campusnotes
+   ```
+3. Open Android Studio (`npm run open:android`) and click **Build** -> **Generate Signed Bundle / APK...**.
+4. Select **APK** -> **Next**, browse to your `.jks` keystore file, enter your keystore password, key alias (`campusnotes`), and key password -> **Next**.
+5. Choose the **release** build variant and click **Create**.
+6. Output APK location:
+   - `client/android/app/build/outputs/apk/release/app-release.apk`

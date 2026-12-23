@@ -56,6 +56,11 @@ import {
   logDevError,
 } from "./utils/errors.js";
 import {
+  configureNativeShell,
+  exitNativeApp,
+  registerAndroidBackHandler,
+} from "./utils/native.js";
+import {
   addOutboxItem,
   clearOfflinePosts,
   getCachedFeedPages,
@@ -271,6 +276,62 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Configure native Android status bar, splash screen, toast bridge, and back button
+  const nativeBackStateRef = useRef({
+    editingPost: null,
+    deletingPost: null,
+    reportTarget: null,
+    routeName: "feed",
+  });
+  nativeBackStateRef.current = {
+    editingPost,
+    deletingPost,
+    reportTarget,
+    routeName,
+  };
+
+  useEffect(() => {
+    configureNativeShell();
+
+    function handleToastEvent(event) {
+      const msg = event?.detail?.message;
+      const type = event?.detail?.type || "success";
+      if (msg) showToast(msg, type);
+    }
+
+    window.addEventListener("campusnotes:toast", handleToastEvent);
+    const removeBackListener = registerAndroidBackHandler((canGoBack) => {
+      const current = nativeBackStateRef.current;
+      if (current.editingPost) {
+        setEditingPost(null);
+        return;
+      }
+      if (current.deletingPost) {
+        setDeletingPost(null);
+        return;
+      }
+      if (current.reportTarget) {
+        setReportTarget(null);
+        return;
+      }
+      if (current.routeName !== "feed") {
+        if (canGoBack && window.history.length > 1) {
+          window.history.back();
+        } else {
+          setRoute({ name: "feed" });
+          window.history.replaceState({}, "", "/");
+        }
+        return;
+      }
+      exitNativeApp();
+    });
+
+    return () => {
+      window.removeEventListener("campusnotes:toast", handleToastEvent);
+      removeBackListener();
+    };
+  }, [showToast]);
 
   // 400ms debounce for feed search bar
   useEffect(() => {
