@@ -5,7 +5,9 @@ import fs from "fs";
 import mongoose from "mongoose";
 import multer from "multer";
 import { connectDB } from "./config/db.js";
+import { Post } from "./models/Post.js";
 import authRoutes from "./routes/auth.js";
+import commentRoutes from "./routes/comments.js";
 import postRoutes from "./routes/posts.js";
 import userRoutes from "./routes/users.js";
 import { UPLOADS_DIR } from "./utils/storage.js";
@@ -60,6 +62,7 @@ app.get("/api/health", async (_req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/posts", postRoutes);
+app.use("/api/comments", commentRoutes);
 
 app.use("/api/*", (_req, res) => {
   res.status(404).json({ message: "API endpoint not found." });
@@ -86,7 +89,12 @@ app.use((err, req, res, _next) => {
 });
 
 async function startServer() {
-  await connectDB();
+  const connected = await connectDB();
+  if (connected) {
+    await Post.syncIndexes().catch((err) => {
+      console.error("Failed to sync Post indexes:", err.message);
+    });
+  }
   app.listen(PORT, () => {
     console.log(`Server listening on http://localhost:${PORT}`);
   });

@@ -44,6 +44,9 @@ export default function ProfilePage({
   onUpdateProfile,
   onChangePassword,
   onOpenUser,
+  onOpenPost,
+  onLikePost,
+  onSavePost,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -55,7 +58,6 @@ export default function ProfilePage({
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
 
-  // Edit profile form state
   const [name, setName] = useState(user?.name || "");
   const [course, setCourse] = useState(user?.course || "");
   const [year, setYear] = useState(user?.year || "1st Year");
@@ -65,7 +67,6 @@ export default function ProfilePage({
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFormError, setProfileFormError] = useState("");
 
-  // Change password form state
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [passwordSaving, setPasswordSaving] = useState(false);
@@ -496,6 +497,9 @@ export default function ProfilePage({
         onRetry={onRetryPosts}
         onGoUpload={onGoUpload}
         onOpenUser={onOpenUser}
+        onOpenPost={onOpenPost}
+        onLikePost={onLikePost}
+        onSavePost={onSavePost}
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}

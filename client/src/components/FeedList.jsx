@@ -34,9 +34,17 @@ export default function FeedList({
   onGoUpload,
   onGoAuth,
   onOpenUser,
+  onOpenPost,
+  onLikePost,
+  onSavePost,
   onEditPost,
   onArchivePost,
   onDeletePost,
+  hasActiveFilters = false,
+  onClearFilters,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   emptyTitle = "No posts yet",
   emptyDescription = "Be the first student in your college to share lecture notes or past question papers.",
   showEmptyCta = true,
@@ -60,6 +68,35 @@ export default function FeedList({
   }
 
   if (!posts.length) {
+    if (hasActiveFilters) {
+      return (
+        <section className="card empty-state">
+          <div className="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+          </div>
+          <h2 className="empty-title">No notes found, try different filters</h2>
+          <p className="muted">
+            No matching notes or question papers matched your current search or
+            filters.
+          </p>
+          {onClearFilters ? (
+            <div className="empty-cta">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onClearFilters}
+              >
+                Clear all filters
+              </button>
+            </div>
+          ) : null}
+        </section>
+      );
+    }
+
     return (
       <section className="card empty-state">
         <div className="empty-icon" aria-hidden="true">
@@ -103,11 +140,27 @@ export default function FeedList({
           post={post}
           currentUser={user}
           onOpenUser={onOpenUser}
+          onOpenPost={onOpenPost}
+          onLikePost={onLikePost}
+          onSavePost={onSavePost}
           onEditPost={onEditPost}
           onArchivePost={onArchivePost}
           onDeletePost={onDeletePost}
         />
       ))}
+
+      {hasMore && onLoadMore ? (
+        <div className="load-more-wrap">
+          <button
+            type="button"
+            className="btn btn-secondary btn-full"
+            onClick={onLoadMore}
+            disabled={loadingMore}
+          >
+            {loadingMore ? "Loading more..." : "Load more"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

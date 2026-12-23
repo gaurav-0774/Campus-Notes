@@ -1,26 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getDownloadUrl, resolveFileUrl } from "../api/api.js";
+import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
-
-function formatRelativeTime(isoDate) {
-  if (!isoDate) return "";
-  const diffSeconds = Math.max(
-    0,
-    Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000)
-  );
-  if (diffSeconds < 60) return "Just now";
-  const mins = Math.floor(diffSeconds / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `${days}d ago`;
-  return new Date(isoDate).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
 
 function formatFileSize(bytes) {
   if (!bytes) return "";
@@ -32,6 +13,9 @@ export default function PostCard({
   post,
   currentUser,
   onOpenUser,
+  onOpenPost,
+  onLikePost,
+  onSavePost,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -72,12 +56,20 @@ export default function PostCard({
 
   const isOwner =
     showOwnerMenu &&
-    Boolean(currentUser?.id && uploaderId && String(currentUser.id) === String(uploaderId));
+    Boolean(
+      currentUser?.id &&
+        uploaderId &&
+        String(currentUser.id) === String(uploaderId)
+    );
 
   const tags =
     Array.isArray(post.tags) && post.tags.length > 0
       ? post.tags
       : [post.type, post.subject, post.course, post.year].filter(Boolean);
+
+  const likesCount = post.likesCount ?? 0;
+  const commentsCount = post.commentsCount ?? 0;
+  const savesCount = post.savesCount ?? 0;
 
   function handleProfileClick() {
     if (uploaderId && onOpenUser) {
@@ -95,11 +87,7 @@ export default function PostCard({
           disabled={!uploaderId || !onOpenUser}
           aria-label={`View ${uploaderName}'s profile`}
         >
-          <Avatar
-            name={uploaderName}
-            src={post.uploader?.avatar}
-            size="md"
-          />
+          <Avatar name={uploaderName} src={post.uploader?.avatar} size="md" />
           <div className="author-meta">
             <div className="author-name">{uploaderName}</div>
             <div className="author-sub">
@@ -214,7 +202,19 @@ export default function PostCard({
       </div>
 
       <div className="post-body">
-        <h2 className="post-title">{post.title}</h2>
+        {onOpenPost && !post.isArchived ? (
+          <h2 className="post-title">
+            <button
+              type="button"
+              className="post-title-btn"
+              onClick={() => onOpenPost(post.id)}
+            >
+              {post.title}
+            </button>
+          </h2>
+        ) : (
+          <h2 className="post-title">{post.title}</h2>
+        )}
 
         <div className="tags-row" aria-label="Post tags">
           {tags.map((tag, index) => (
@@ -222,6 +222,75 @@ export default function PostCard({
               #{tag}
             </span>
           ))}
+        </div>
+
+        <div className="engagement-bar">
+          <div className="engagement-left">
+            <button
+              type="button"
+              className={`engage-btn like-btn ${post.isLiked ? "liked" : ""}`}
+              aria-pressed={Boolean(post.isLiked)}
+              aria-label={post.isLiked ? "Unlike post" : "Like post"}
+              disabled={post.isArchived}
+              title={post.isArchived ? "Unarchive post to interact" : "Like"}
+              onClick={() => onLikePost?.(post)}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="19"
+                height="19"
+                fill={post.isLiked ? "currentColor" : "none"}
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+              </svg>
+              <span>{likesCount}</span>
+            </button>
+
+            <button
+              type="button"
+              className="engage-btn"
+              aria-label="Comments"
+              disabled={post.isArchived}
+              title={post.isArchived ? "Unarchive post to view comments" : "Comments"}
+              onClick={() => onOpenPost?.(post.id)}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="19"
+                height="19"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>{commentsCount}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            className={`engage-btn save-btn ${post.isSaved ? "saved" : ""}`}
+            aria-pressed={Boolean(post.isSaved)}
+            aria-label={post.isSaved ? "Unsave post" : "Save post"}
+            disabled={post.isArchived}
+            title={post.isArchived ? "Unarchive post to save" : "Save"}
+            onClick={() => onSavePost?.(post)}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="19"
+              height="19"
+              fill={post.isSaved ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+            <span>{savesCount}</span>
+          </button>
         </div>
 
         <div className="post-actions">

@@ -2,10 +2,12 @@ import express from "express";
 import fs from "fs/promises";
 import mongoose from "mongoose";
 import path from "path";
-import { requireAuth } from "../middleware/auth.js";
+import { optionalAuth, requireAuth } from "../middleware/auth.js";
 import { uploadMiddleware } from "../middleware/upload.js";
+import { Comment } from "../models/Comment.js";
 import { Post, POST_TYPES } from "../models/Post.js";
-import { formatPost, normalizeTags } from "../utils/formatters.js";
+import { User } from "../models/User.js";
+import { formatComment, formatPost, normalizeTags } from "../utils/formatters.js";
 import {
   deleteStoredFile,
   saveUploadedFile,
@@ -13,15 +15,18 @@ import {
 } from "../utils/storage.js";
 
 const router = express.Router();
+const PAGE_SIZE = 10;
 
 function ensureDbReady(res) {
   if (mongoose.connection.readyState !== 1) {
-    res
-      .status(503)
-      .json({ message: "Database is currently unavailable." });
+    res.status(503).json({ message: "Database is currently unavailable." });
     return false;
   }
   return true;
+}
+
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 async function findOwnedPost(req, res, actionLabel) {
@@ -46,17 +51,86 @@ async function findOwnedPost(req, res, actionLabel) {
   return post;
 }
 
-router.get("/", async (_req, res, next) => {
+router.get("/", optionalAuth, async (req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
 
-    const posts = await Post.find({ isArchived: { $ne: true } })
-      .sort({ createdAt: -1 })
-      .populate("uploader", "name course year avatar")
-      .lean();
+    const search = String(req.query.search || "").trim();
+    const course = String(req.query.course || "").trim();
+    const year = String(req.query.year || "").trim();
+    const subject = String(req.query.subject || "").trim();
+    const type = String(req.query.type || "").trim();
+    const sortParam = String(req.query.sort || "newest").trim().toLowerCase();
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+
+    if (type && !POST_TYPES.includes(type)) {
+      return res.status(400).json({
+        message: "Invalid type filter. Use 'Notes' or 'Question Paper'.",
+      });
+    }
+
+    const filter = { isArchived: { $ne: true } };
+
+    if (course) {
+      filter.course = new RegExp(`^${escapeRegex(course)}$`, "i");
+    }
+    if (year) {
+      filter.year = new RegExp(`^${escapeRegex(year)}$`, "i");
+    }
+    if (subject) {
+      filter.subject = new RegExp(`^${escapeRegex(subject)}$`, "i");
+    }
+    if (type) {
+      filter.type = type;
+    }
+    if (search) {
+      const terms = search.split(/\s+/).filter(Boolean);
+      if (terms.length > 0) {
+        filter.$and = terms.map((term) => {
+          const rx = new RegExp(escapeRegex(term), "i");
+          return {
+            $or: [{ title: rx }, { subject: rx }, { tags: rx }],
+          };
+        });
+      }
+    }
+
+    const sortStage =
+      sortParam === "likes" || sortParam === "most_liked"
+        ? { likesCount: -1, createdAt: -1 }
+        : { createdAt: -1 };
+
+    const skip = (page - 1) * PAGE_SIZE;
+
+    const [posts, total, rawCourses, rawSubjects, rawYears] = await Promise.all([
+      Post.find(filter)
+        .sort(sortStage)
+        .skip(skip)
+        .limit(PAGE_SIZE)
+        .populate("uploader", "name course year avatar")
+        .lean(),
+      Post.countDocuments(filter),
+      Post.distinct("course", { isArchived: { $ne: true } }),
+      Post.distinct("subject", { isArchived: { $ne: true } }),
+      Post.distinct("year", { isArchived: { $ne: true } }),
+    ]);
+
+    const cleanSort = (arr) =>
+      arr
+        .map((v) => String(v || "").trim())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
 
     return res.status(200).json({
-      posts: posts.map(formatPost),
+      posts: posts.map((post) => formatPost(post, req.user)),
+      total,
+      page,
+      hasMore: skip + posts.length < total,
+      filterOptions: {
+        courses: cleanSort(rawCourses),
+        subjects: cleanSort(rawSubjects),
+        years: cleanSort(rawYears),
+      },
     });
   } catch (error) {
     return next(error);
@@ -85,7 +159,7 @@ router.get("/mine", requireAuth, async (req, res, next) => {
       .lean();
 
     return res.status(200).json({
-      posts: posts.map(formatPost),
+      posts: posts.map((post) => formatPost(post, req.user)),
     });
   } catch (error) {
     return next(error);
@@ -154,7 +228,7 @@ router.post(
         .lean();
 
       return res.status(201).json({
-        post: formatPost(populated),
+        post: formatPost(populated, req.user),
       });
     } catch (error) {
       if (error.name === "ValidationError") {
@@ -167,6 +241,37 @@ router.post(
     }
   }
 );
+
+router.get("/:id", optionalAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid post ID." });
+    }
+
+    const post = await Post.findById(req.params.id)
+      .populate("uploader", "name course year avatar")
+      .lean();
+
+    if (!post) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    const isOwner = Boolean(
+      req.user && post.uploader?._id && String(post.uploader._id) === String(req.user._id)
+    );
+    if (post.isArchived && !isOwner) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    return res.status(200).json({
+      post: formatPost(post, req.user),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.put("/:id", requireAuth, async (req, res, next) => {
   try {
@@ -220,7 +325,7 @@ router.put("/:id", requireAuth, async (req, res, next) => {
       .lean();
 
     return res.status(200).json({
-      post: formatPost(populated),
+      post: formatPost(populated, req.user),
     });
   } catch (error) {
     if (error.name === "ValidationError") {
@@ -248,7 +353,7 @@ router.patch("/:id/archive", requireAuth, async (req, res, next) => {
       .lean();
 
     return res.status(200).json({
-      post: formatPost(populated),
+      post: formatPost(populated, req.user),
     });
   } catch (error) {
     return next(error);
@@ -269,7 +374,14 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
       mimeType: post.mimeType,
     };
 
-    await post.deleteOne();
+    await Promise.all([
+      post.deleteOne(),
+      Comment.deleteMany({ post: post._id }),
+      User.updateMany(
+        { savedPosts: post._id },
+        { $pull: { savedPosts: post._id } }
+      ),
+    ]);
     await deleteStoredFile(fileMeta);
 
     return res.status(200).json({
@@ -277,6 +389,176 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
       id: post._id,
     });
   } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/:id/like", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid post ID." });
+    }
+
+    const existing = await Post.findById(req.params.id).select(
+      "isArchived likes"
+    );
+    if (!existing || existing.isArchived) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    const alreadyLiked = Array.isArray(existing.likes)
+      ? existing.likes.some((uid) => String(uid) === String(req.user._id))
+      : false;
+
+    const updated = await Post.findByIdAndUpdate(
+      existing._id,
+      alreadyLiked
+        ? { $pull: { likes: req.user._id } }
+        : { $addToSet: { likes: req.user._id } },
+      { new: true }
+    );
+
+    const likesCount = Array.isArray(updated.likes) ? updated.likes.length : 0;
+    if (updated.likesCount !== likesCount) {
+      updated.likesCount = likesCount;
+      await updated.save();
+    }
+
+    return res.status(200).json({
+      postId: updated._id,
+      liked: !alreadyLiked,
+      likesCount,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/:id/save", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid post ID." });
+    }
+
+    const post = await Post.findById(req.params.id);
+    if (!post || post.isArchived) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    const alreadySaved = Array.isArray(req.user.savedPosts)
+      ? req.user.savedPosts.some((pid) => String(pid) === String(post._id))
+      : false;
+
+    await User.findByIdAndUpdate(
+      req.user._id,
+      alreadySaved
+        ? { $pull: { savedPosts: post._id } }
+        : { $addToSet: { savedPosts: post._id } }
+    );
+
+    const savesCount = await User.countDocuments({ savedPosts: post._id });
+    if (post.savesCount !== savesCount) {
+      post.savesCount = savesCount;
+      await post.save();
+    }
+
+    return res.status(200).json({
+      postId: post._id,
+      saved: !alreadySaved,
+      savesCount,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/:id/comments", optionalAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid post ID." });
+    }
+
+    const post = await Post.findById(req.params.id)
+      .select("isArchived uploader")
+      .lean();
+    if (!post) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    const isOwner = Boolean(
+      req.user && String(post.uploader) === String(req.user._id)
+    );
+    if (post.isArchived && !isOwner) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    const comments = await Comment.find({ post: post._id })
+      .sort({ createdAt: -1 })
+      .populate("author", "name course year avatar")
+      .lean();
+
+    return res.status(200).json({
+      comments: comments.map(formatComment),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/:id/comments", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid post ID." });
+    }
+
+    const post = await Post.findById(req.params.id);
+    if (!post || post.isArchived) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    const text = String(req.body.text || "").trim();
+    if (!text) {
+      return res.status(400).json({ message: "Comment cannot be empty." });
+    }
+    if (text.length > 300) {
+      return res
+        .status(400)
+        .json({ message: "Comment cannot exceed 300 characters." });
+    }
+
+    const created = await Comment.create({
+      post: post._id,
+      author: req.user._id,
+      text,
+    });
+
+    const commentsCount = await Comment.countDocuments({ post: post._id });
+    post.commentsCount = commentsCount;
+    await post.save();
+
+    const populated = await Comment.findById(created._id)
+      .populate("author", "name course year avatar")
+      .lean();
+
+    return res.status(201).json({
+      comment: formatComment(populated),
+      commentsCount,
+    });
+  } catch (error) {
+    if (error.name === "ValidationError") {
+      const firstMessage = Object.values(error.errors)[0]?.message;
+      return res
+        .status(400)
+        .json({ message: firstMessage || "Invalid comment." });
+    }
     return next(error);
   }
 });

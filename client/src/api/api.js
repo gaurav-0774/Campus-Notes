@@ -108,8 +108,26 @@ export function fetchUserProfile(userId) {
   return request(`/users/${encodeURIComponent(userId)}`);
 }
 
-export function fetchPosts() {
-  return request("/posts");
+export function fetchSavedPosts() {
+  return request("/users/me/saved");
+}
+
+export function fetchPosts(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.search?.trim()) qs.set("search", params.search.trim());
+  if (params.course?.trim()) qs.set("course", params.course.trim());
+  if (params.year?.trim()) qs.set("year", params.year.trim());
+  if (params.subject?.trim()) qs.set("subject", params.subject.trim());
+  if (params.type?.trim()) qs.set("type", params.type.trim());
+  if (params.sort?.trim()) qs.set("sort", params.sort.trim());
+  if (params.page) qs.set("page", String(params.page));
+
+  const query = qs.toString();
+  return request(query ? `/posts?${query}` : "/posts");
+}
+
+export function fetchPostById(postId) {
+  return request(`/posts/${encodeURIComponent(postId)}`);
 }
 
 export function fetchMyPosts(status = "active") {
@@ -138,6 +156,35 @@ export function toggleArchivePost(postId) {
 
 export function deletePost(postId) {
   return request(`/posts/${encodeURIComponent(postId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function toggleLikePost(postId) {
+  return request(`/posts/${encodeURIComponent(postId)}/like`, {
+    method: "POST",
+  });
+}
+
+export function toggleSavePost(postId) {
+  return request(`/posts/${encodeURIComponent(postId)}/save`, {
+    method: "POST",
+  });
+}
+
+export function fetchPostComments(postId) {
+  return request(`/posts/${encodeURIComponent(postId)}/comments`);
+}
+
+export function addPostComment(postId, text) {
+  return request(`/posts/${encodeURIComponent(postId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function deleteComment(commentId) {
+  return request(`/comments/${encodeURIComponent(commentId)}`, {
     method: "DELETE",
   });
 }

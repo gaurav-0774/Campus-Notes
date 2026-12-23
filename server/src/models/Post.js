@@ -44,6 +44,27 @@ const postSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    likes: [
+      {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+      },
+    ],
+    likesCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    commentsCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    savesCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     fileUrl: {
       type: String,
       required: true,
@@ -82,5 +103,10 @@ const postSchema = new mongoose.Schema(
 
 postSchema.index({ createdAt: -1 });
 postSchema.index({ uploader: 1, isArchived: 1, createdAt: -1 });
+postSchema.index({ isArchived: 1, likesCount: -1, createdAt: -1 });
+postSchema.index(
+  { title: "text", subject: "text", tags: "text" },
+  { name: "post_text_search" }
+);
 
 export const Post = mongoose.model("Post", postSchema);

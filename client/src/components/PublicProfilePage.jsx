@@ -18,6 +18,9 @@ export default function PublicProfilePage({
   onBack,
   onRetry,
   onOpenUser,
+  onOpenPost,
+  onLikePost,
+  onSavePost,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -96,6 +99,9 @@ export default function PublicProfilePage({
         error=""
         user={currentUser}
         onOpenUser={onOpenUser}
+        onOpenPost={onOpenPost}
+        onLikePost={onLikePost}
+        onSavePost={onSavePost}
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}

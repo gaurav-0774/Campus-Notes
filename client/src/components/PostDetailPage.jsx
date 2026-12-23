@@ -1,0 +1,234 @@
+import { useState } from "react";
+import { formatRelativeTime } from "../utils/time.js";
+import Avatar from "./Avatar.jsx";
+import { FeedSkeleton } from "./FeedList.jsx";
+import PostCard from "./PostCard.jsx";
+
+export default function PostDetailPage({
+  post,
+  comments,
+  loading,
+  error,
+  currentUser,
+  onBack,
+  onRetry,
+  onOpenUser,
+  onLikePost,
+  onSavePost,
+  onEditPost,
+  onArchivePost,
+  onDeletePost,
+  onAddComment,
+  onDeleteComment,
+  onRequireLogin,
+}) {
+  const [commentText, setCommentText] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [commentError, setCommentError] = useState("");
+  const [deletingId, setDeletingId] = useState("");
+
+  if (loading) {
+    return (
+      <div className="profile-stack">
+        <div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
+            ← Back
+          </button>
+        </div>
+        <FeedSkeleton />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="status-banner error" role="alert">
+        <h2 className="status-title">Could not load post</h2>
+        <p className="status-text">{error}</p>
+        <div className="profile-action-row" style={{ marginTop: "12px" }}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={onRetry}>
+            Retry
+          </button>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onBack}>
+            Back to Feed
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!post) {
+    return null;
+  }
+
+  const isPostOwner = Boolean(
+    currentUser?.id &&
+      post.uploader?.id &&
+      String(currentUser.id) === String(post.uploader.id)
+  );
+
+  async function handleCommentSubmit(event) {
+    event.preventDefault();
+    setCommentError("");
+
+    const trimmed = commentText.trim();
+    if (!trimmed) {
+      setCommentError("Please enter a comment.");
+      return;
+    }
+    if (trimmed.length > 300) {
+      setCommentError("Comment cannot exceed 300 characters.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await onAddComment(post.id, trimmed);
+      setCommentText("");
+    } catch (err) {
+      setCommentError(err?.message || "Failed to add comment.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDelete(comment) {
+    setDeletingId(comment.id);
+    try {
+      await onDeleteComment(comment);
+    } finally {
+      setDeletingId("");
+    }
+  }
+
+  return (
+    <div className="profile-stack">
+      <div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
+          ← Back
+        </button>
+      </div>
+
+      <PostCard
+        post={post}
+        currentUser={currentUser}
+        onOpenUser={onOpenUser}
+        onLikePost={onLikePost}
+        onSavePost={onSavePost}
+        onEditPost={onEditPost}
+        onArchivePost={onArchivePost}
+        onDeletePost={onDeletePost}
+      />
+
+      <section className="card" aria-label="Comments">
+        <h2 className="section-subtitle">
+          Comments ({comments.length})
+        </h2>
+
+        {currentUser ? (
+          <form className="form" onSubmit={handleCommentSubmit} noValidate>
+            {commentError ? (
+              <div className="status-banner error compact" role="alert">
+                <p className="status-text">{commentError}</p>
+              </div>
+            ) : null}
+
+            <div className="field">
+              <div className="label-between">
+                <label htmlFor="comment-input">Add a comment</label>
+                <span className="muted">{commentText.length}/300</span>
+              </div>
+              <textarea
+                id="comment-input"
+                rows={2}
+                maxLength={300}
+                placeholder="Ask a question or thank the uploader..."
+                value={commentText}
+                onChange={(e) => {
+                  setCommentText(e.target.value);
+                  if (commentError) setCommentError("");
+                }}
+              />
+            </div>
+
+            <div className="comment-submit-row">
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={submitting}
+              >
+                {submitting ? "Posting..." : "Post Comment"}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="info-banner comment-login-prompt">
+            <span>Log in to join the discussion on this note.</span>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onRequireLogin}
+            >
+              Log in
+            </button>
+          </div>
+        )}
+
+        <div className="comments-list">
+          {comments.length === 0 ? (
+            <p className="muted empty-comments-text">
+              No comments yet. Be the first to comment!
+            </p>
+          ) : (
+            comments.map((comment) => {
+              const authorId = comment.author?.id;
+              const authorName = comment.author?.name || "Unknown Student";
+              const isCommentAuthor = Boolean(
+                currentUser?.id && authorId && String(currentUser.id) === String(authorId)
+              );
+              const canDelete = isCommentAuthor || isPostOwner;
+
+              return (
+                <article key={comment.id} className="comment-item">
+                  <div className="comment-header">
+                    <button
+                      type="button"
+                      className="comment-author-btn"
+                      onClick={() => authorId && onOpenUser?.(authorId)}
+                      disabled={!authorId || !onOpenUser}
+                    >
+                      <Avatar
+                        name={authorName}
+                        src={comment.author?.avatar}
+                        size="sm"
+                      />
+                      <span className="comment-author-name">{authorName}</span>
+                    </button>
+
+                    <div className="comment-meta-right">
+                      <span className="comment-time">
+                        {formatRelativeTime(comment.createdAt)}
+                      </span>
+                      {canDelete ? (
+                        <button
+                          type="button"
+                          className="comment-delete-btn"
+                          onClick={() => handleDelete(comment)}
+                          disabled={deletingId === comment.id}
+                          aria-label="Delete comment"
+                        >
+                          {deletingId === comment.id ? "..." : "Delete"}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="comment-text">{comment.text}</p>
+                </article>
+              );
+            })
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -42,6 +42,34 @@ router.get("/me", requireAuth, async (req, res, next) => {
   }
 });
 
+router.get("/me/saved", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    const savedIds = Array.isArray(req.user.savedPosts)
+      ? req.user.savedPosts
+      : [];
+
+    if (savedIds.length === 0) {
+      return res.status(200).json({ posts: [] });
+    }
+
+    const posts = await Post.find({
+      _id: { $in: savedIds },
+      isArchived: { $ne: true },
+    })
+      .sort({ createdAt: -1 })
+      .populate("uploader", "name course year avatar")
+      .lean();
+
+    return res.status(200).json({
+      posts: posts.map((post) => formatPost(post, req.user)),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 router.put(
   "/me",
   requireAuth,
@@ -53,7 +81,8 @@ router.put(
       const name = req.body.name?.trim();
       const course = req.body.course?.trim();
       const year = req.body.year?.trim();
-      const bio = req.body.bio !== undefined ? String(req.body.bio).trim() : undefined;
+      const bio =
+        req.body.bio !== undefined ? String(req.body.bio).trim() : undefined;
 
       if (!name || name.length < 2) {
         return res
@@ -194,7 +223,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
 
     return res.status(200).json({
       user: formatPublicProfile(user),
-      posts: posts.map(formatPost),
+      posts: posts.map((post) => formatPost(post, req.user)),
     });
   } catch (error) {
     return next(error);

@@ -39,7 +39,24 @@ export function formatPublicProfile(userDoc) {
   };
 }
 
-export function formatPost(postDoc) {
+export function formatComment(commentDoc) {
+  const author = commentDoc.author || {};
+  return {
+    id: commentDoc._id,
+    postId: commentDoc.post,
+    text: commentDoc.text,
+    author: {
+      id: author._id || author.id || null,
+      name: author.name || "Unknown Student",
+      course: author.course || "",
+      year: author.year || "",
+      avatar: author.avatar || "",
+    },
+    createdAt: commentDoc.createdAt,
+  };
+}
+
+export function formatPost(postDoc, currentUser = null) {
   const uploader = postDoc.uploader || {};
   const fallbackTags = [
     postDoc.type,
@@ -52,6 +69,25 @@ export function formatPost(postDoc) {
       ? postDoc.tags
       : fallbackTags;
 
+  const currentUserId = currentUser?._id ? String(currentUser._id) : null;
+  const isLiked = Boolean(
+    currentUserId &&
+      Array.isArray(postDoc.likes) &&
+      postDoc.likes.some((uid) => String(uid) === currentUserId)
+  );
+  const isSaved = Boolean(
+    currentUserId &&
+      Array.isArray(currentUser?.savedPosts) &&
+      currentUser.savedPosts.some((pid) => String(pid) === String(postDoc._id))
+  );
+
+  const likesCount =
+    typeof postDoc.likesCount === "number"
+      ? postDoc.likesCount
+      : Array.isArray(postDoc.likes)
+        ? postDoc.likes.length
+        : 0;
+
   return {
     id: postDoc._id,
     title: postDoc.title,
@@ -61,6 +97,11 @@ export function formatPost(postDoc) {
     type: postDoc.type,
     tags,
     isArchived: Boolean(postDoc.isArchived),
+    likesCount,
+    commentsCount: postDoc.commentsCount ?? 0,
+    savesCount: postDoc.savesCount ?? 0,
+    isLiked,
+    isSaved,
     fileUrl: postDoc.fileUrl,
     fileName: postDoc.fileName,
     mimeType: postDoc.mimeType,
