@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
 import { FeedSkeleton } from "./FeedList.jsx";
@@ -10,11 +10,18 @@ export default function PostDetailPage({
   loading,
   error,
   currentUser,
+  isOnline = true,
+  isOfflineSaved = false,
+  offlineProgress = null,
+  offlineRecord = null,
   onBack,
   onRetry,
   onOpenUser,
   onLikePost,
   onSavePost,
+  onSaveOffline,
+  onRemoveOffline,
+  onOpenOffline,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -26,6 +33,17 @@ export default function PostDetailPage({
   const [submitting, setSubmitting] = useState(false);
   const [commentError, setCommentError] = useState("");
   const [deletingId, setDeletingId] = useState("");
+  const [offlineBlobUrl, setOfflineBlobUrl] = useState("");
+
+  useEffect(() => {
+    if (!offlineRecord?.fileBlob) {
+      setOfflineBlobUrl("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(offlineRecord.fileBlob);
+    setOfflineBlobUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [offlineRecord]);
 
   if (loading) {
     return (
@@ -69,6 +87,7 @@ export default function PostDetailPage({
 
   async function handleCommentSubmit(event) {
     event.preventDefault();
+    if (!isOnline) return;
     setCommentError("");
 
     const trimmed = commentText.trim();
@@ -93,6 +112,7 @@ export default function PostDetailPage({
   }
 
   async function handleDelete(comment) {
+    if (!isOnline) return;
     setDeletingId(comment.id);
     try {
       await onDeleteComment(comment);
@@ -112,20 +132,49 @@ export default function PostDetailPage({
       <PostCard
         post={post}
         currentUser={currentUser}
+        isOnline={isOnline}
+        isOfflineSaved={isOfflineSaved}
+        offlineProgress={offlineProgress}
         onOpenUser={onOpenUser}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
+        onSaveOffline={onSaveOffline}
+        onRemoveOffline={onRemoveOffline}
+        onOpenOffline={onOpenOffline}
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}
       />
 
-      <section className="card" aria-label="Comments">
-        <h2 className="section-subtitle">
-          Comments ({comments.length})
-        </h2>
+      {offlineBlobUrl ? (
+        <section className="card offline-viewer-card" aria-label="Offline preview">
+          <h2 className="section-subtitle">Offline Copy</h2>
+          {offlineRecord.mimeType?.startsWith("image/") ? (
+            <div className="offline-image-wrap">
+              <img
+                src={offlineBlobUrl}
+                alt={post.title}
+                className="offline-viewer-image"
+              />
+            </div>
+          ) : (
+            <iframe
+              src={offlineBlobUrl}
+              title={post.title}
+              className="offline-pdf-frame"
+            />
+          )}
+        </section>
+      ) : null}
 
-        {currentUser ? (
+      <section className="card" aria-label="Comments">
+        <h2 className="section-subtitle">Comments ({comments.length})</h2>
+
+        {!isOnline ? (
+          <div className="info-banner">
+            Commenting is unavailable while offline.
+          </div>
+        ) : currentUser ? (
           <form className="form" onSubmit={handleCommentSubmit} noValidate>
             {commentError ? (
               <div className="status-banner error compact" role="alert">
@@ -184,7 +233,9 @@ export default function PostDetailPage({
               const authorId = comment.author?.id;
               const authorName = comment.author?.name || "Unknown Student";
               const isCommentAuthor = Boolean(
-                currentUser?.id && authorId && String(currentUser.id) === String(authorId)
+                currentUser?.id &&
+                  authorId &&
+                  String(currentUser.id) === String(authorId)
               );
               const canDelete = isCommentAuthor || isPostOwner;
 
@@ -194,8 +245,8 @@ export default function PostDetailPage({
                     <button
                       type="button"
                       className="comment-author-btn"
-                      onClick={() => authorId && onOpenUser?.(authorId)}
-                      disabled={!authorId || !onOpenUser}
+                      onClick={() => isOnline && authorId && onOpenUser?.(authorId)}
+                      disabled={!authorId || !onOpenUser || !isOnline}
                     >
                       <Avatar
                         name={authorName}
@@ -214,7 +265,8 @@ export default function PostDetailPage({
                           type="button"
                           className="comment-delete-btn"
                           onClick={() => handleDelete(comment)}
-                          disabled={deletingId === comment.id}
+                          disabled={deletingId === comment.id || !isOnline}
+                          title={!isOnline ? "Unavailable while offline" : "Delete comment"}
                           aria-label="Delete comment"
                         >
                           {deletingId === comment.id ? "..." : "Delete"}

@@ -30,6 +30,9 @@ export default function FeedList({
   loading,
   error,
   user,
+  isOnline = true,
+  offlineIds,
+  offlineProgressMap,
   onRetry,
   onGoUpload,
   onGoAuth,
@@ -37,6 +40,9 @@ export default function FeedList({
   onOpenPost,
   onLikePost,
   onSavePost,
+  onSaveOffline,
+  onRemoveOffline,
+  onOpenOffline,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -139,10 +145,16 @@ export default function FeedList({
           key={post.id}
           post={post}
           currentUser={user}
+          isOnline={isOnline}
+          isOfflineSaved={Boolean(offlineIds?.has(String(post.id)))}
+          offlineProgress={offlineProgressMap?.[post.id] ?? null}
           onOpenUser={onOpenUser}
           onOpenPost={onOpenPost}
           onLikePost={onLikePost}
           onSavePost={onSavePost}
+          onSaveOffline={onSaveOffline}
+          onRemoveOffline={onRemoveOffline}
+          onOpenOffline={onOpenOffline}
           onEditPost={onEditPost}
           onArchivePost={onArchivePost}
           onDeletePost={onDeletePost}
@@ -155,7 +167,8 @@ export default function FeedList({
             type="button"
             className="btn btn-secondary btn-full"
             onClick={onLoadMore}
-            disabled={loadingMore}
+            disabled={loadingMore || !isOnline}
+            title={!isOnline ? "Unavailable while offline" : undefined}
           >
             {loadingMore ? "Loading more..." : "Load more"}
           </button>

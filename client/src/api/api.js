@@ -6,6 +6,7 @@ import {
 } from "./health.js";
 
 const TOKEN_KEY = "campusnotes_token";
+const USER_KEY = "campusnotes_user";
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || "";
@@ -16,6 +17,23 @@ export function setStoredToken(token) {
     localStorage.setItem(TOKEN_KEY, token);
   } else {
     localStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredUser(user) {
+  if (user) {
+    localStorage.setItem(USER_KEY, JSON.stringify(user));
+  } else {
+    localStorage.removeItem(USER_KEY);
   }
 }
 
@@ -197,4 +215,44 @@ export function resolveFileUrl(fileUrl) {
 
 export function getDownloadUrl(postId) {
   return `${API_URL}/posts/${postId}/download`;
+}
+
+/**
+ * Downloads a post attachment as a Blob while reporting progress (0..100).
+ */
+export async function downloadPostBlobWithProgress(post, onProgress) {
+  const response = await fetch(getDownloadUrl(post.id));
+  if (!response.ok) {
+    throw new Error(`Unable to download file (status ${response.status}).`);
+  }
+
+  const contentLength =
+    Number(response.headers.get("content-length")) || post.fileSize || 0;
+  const mimeType =
+    post.mimeType ||
+    response.headers.get("content-type") ||
+    "application/octet-stream";
+
+  if (!response.body?.getReader) {
+    const blob = await response.blob();
+    onProgress?.(100);
+    return blob;
+  }
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let received = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    received += value.byteLength;
+    if (contentLength > 0) {
+      onProgress?.(Math.min(99, Math.round((received / contentLength) * 100)));
+    }
+  }
+
+  onProgress?.(100);
+  return new Blob(chunks, { type: mimeType });
 }

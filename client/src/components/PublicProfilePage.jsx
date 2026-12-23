@@ -15,12 +15,18 @@ export default function PublicProfilePage({
   loading,
   error,
   currentUser,
+  isOnline = true,
+  offlineIds,
+  offlineProgressMap,
   onBack,
   onRetry,
   onOpenUser,
   onOpenPost,
   onLikePost,
   onSavePost,
+  onSaveOffline,
+  onRemoveOffline,
+  onOpenOffline,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -98,10 +104,16 @@ export default function PublicProfilePage({
         loading={false}
         error=""
         user={currentUser}
+        isOnline={isOnline}
+        offlineIds={offlineIds}
+        offlineProgressMap={offlineProgressMap}
         onOpenUser={onOpenUser}
         onOpenPost={onOpenPost}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
+        onSaveOffline={onSaveOffline}
+        onRemoveOffline={onRemoveOffline}
+        onOpenOffline={onOpenOffline}
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}

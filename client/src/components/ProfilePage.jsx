@@ -28,9 +28,23 @@ function formatMemberSince(isoDate) {
   });
 }
 
+function formatBytes(bytes) {
+  if (!bytes) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 export default function ProfilePage({
   user,
   stats,
+  isOnline = true,
+  offlineIds,
+  offlineProgressMap,
+  outboxItems = [],
+  syncingOutbox = false,
+  onRetryOutboxItem,
+  onRemoveOutboxItem,
   profileLoading,
   profileError,
   onRetryProfile,
@@ -47,6 +61,9 @@ export default function ProfilePage({
   onOpenPost,
   onLikePost,
   onSavePost,
+  onSaveOffline,
+  onRemoveOffline,
+  onOpenOffline,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -92,6 +109,7 @@ export default function ProfilePage({
   }, [avatarFile]);
 
   function openEditForm() {
+    if (!isOnline) return;
     setName(user?.name || "");
     setCourse(user?.course || "");
     setYear(user?.year || "1st Year");
@@ -103,6 +121,7 @@ export default function ProfilePage({
   }
 
   function openPasswordForm() {
+    if (!isOnline) return;
     setCurrentPassword("");
     setNewPassword("");
     setPasswordError("");
@@ -272,6 +291,8 @@ export default function ProfilePage({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
+                disabled={!isOnline}
+                title={!isOnline ? "Unavailable while offline" : undefined}
                 onClick={openEditForm}
               >
                 {showEditProfile ? "Close Edit" : "Edit Profile"}
@@ -279,6 +300,8 @@ export default function ProfilePage({
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
+                disabled={!isOnline}
+                title={!isOnline ? "Unavailable while offline" : undefined}
                 onClick={openPasswordForm}
               >
                 {showChangePassword ? "Close Password" : "Change Password"}
@@ -295,7 +318,75 @@ export default function ProfilePage({
         )}
       </section>
 
-      {showEditProfile ? (
+      {outboxItems.length > 0 ? (
+        <section className="card" aria-label="Pending upload outbox">
+          <div className="section-head" style={{ marginBottom: "10px" }}>
+            <h2 className="section-subtitle" style={{ marginBottom: 0 }}>
+              Upload Outbox ({outboxItems.length})
+            </h2>
+            {syncingOutbox ? (
+              <span className="outbox-badge pending">Syncing...</span>
+            ) : null}
+          </div>
+
+          <div className="outbox-list">
+            {outboxItems.map((item) => {
+              const isFailed = item.status === "failed";
+              const isUploading = item.status === "uploading";
+              return (
+                <article key={item.id} className="outbox-item">
+                  <div className="outbox-item-top">
+                    <div className="outbox-item-meta">
+                      <strong>{item.title}</strong>
+                      <span className="muted">
+                        {item.subject} · {item.type} · {item.fileName}
+                        {item.fileSize ? ` (${formatBytes(item.fileSize)})` : ""}
+                      </span>
+                    </div>
+                    <span
+                      className={`outbox-badge ${
+                        isFailed ? "failed" : "pending"
+                      }`}
+                    >
+                      {isFailed
+                        ? "Failed"
+                        : isUploading
+                          ? "Uploading..."
+                          : "Pending upload"}
+                    </span>
+                  </div>
+
+                  {isFailed && item.errorMessage ? (
+                    <p className="outbox-error-text">{item.errorMessage}</p>
+                  ) : null}
+
+                  <div className="outbox-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={!isOnline || isUploading || syncingOutbox}
+                      title={!isOnline ? "Waiting for connection" : "Retry upload"}
+                      onClick={() => onRetryOutboxItem?.(item)}
+                    >
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost-danger btn-sm"
+                      disabled={isUploading}
+                      onClick={() => onRemoveOutboxItem?.(item.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {showEditProfile && isOnline ? (
         <section className="card" aria-label="Edit profile">
           <h2 className="section-subtitle">Edit Profile</h2>
 
@@ -411,7 +502,7 @@ export default function ProfilePage({
         </section>
       ) : null}
 
-      {showChangePassword ? (
+      {showChangePassword && isOnline ? (
         <section className="card" aria-label="Change password">
           <h2 className="section-subtitle">Change Password</h2>
 
@@ -494,12 +585,18 @@ export default function ProfilePage({
         loading={postsLoading}
         error={postsError}
         user={user}
+        isOnline={isOnline}
+        offlineIds={offlineIds}
+        offlineProgressMap={offlineProgressMap}
         onRetry={onRetryPosts}
         onGoUpload={onGoUpload}
         onOpenUser={onOpenUser}
         onOpenPost={onOpenPost}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
+        onSaveOffline={onSaveOffline}
+        onRemoveOffline={onRemoveOffline}
+        onOpenOffline={onOpenOffline}
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}

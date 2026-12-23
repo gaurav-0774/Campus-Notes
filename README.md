@@ -1,10 +1,10 @@
 # CampusNotes
 
-A mobile-first MERN web app where college students share lecture notes and past question papers in an Instagram-style feed.
+A mobile-first MERN + PWA web app where college students share lecture notes and past question papers in an Instagram-style feed, with full offline reading and queued uploads.
 
 ## Tech Stack
 
-- **Frontend (`/client`)**: React + Vite
+- **Frontend (`/client`)**: React + Vite + `vite-plugin-pwa` + `idb` (IndexedDB)
 - **Backend (`/server`)**: Node.js + Express + Mongoose + JWT + bcryptjs + Multer
 - **Storage**: Cloudinary when credentials are configured, with automatic fallback to local disk storage in `server/uploads/`
 
@@ -13,22 +13,29 @@ A mobile-first MERN web app where college students share lecture notes and past 
 - **Auth**: Student signup/login (`name`, `email`, `password`, `course`, `year`) with `bcryptjs` + JWT
 - **Feed & Discovery (`/`)**: Debounced (400ms) search across title, subject, and tags; filters for course, year, subject, and type (`Notes` / `Question Paper`); active filter chips + `Clear all`; sort by `Newest` or `Most liked`; `Load more` pagination (10 posts per page)
 - **Engagement**: Optimistic heart Likes (1 per user), Bookmarks + dedicated `/saved` page, and `/post/:id` detail page with Comments (max 300 chars; author or post owner can delete)
-- **Upload (`/upload`)**: Share Notes or Question Papers (PDF or image, max 10MB)
-- **Profile (`/profile`)**: Profile header (avatar, bio, member since, post stats), Edit Profile (with avatar upload max 2MB & 160-char bio), Change Password, `My Posts` & `Archived` tabs, and Log out confirmation modal
+- **Upload (`/upload`)**: Share Notes or Question Papers (PDF or image, max 10MB); automatically queues to an IndexedDB Outbox when offline
+- **Profile (`/profile`)**: Profile header (avatar, bio, member since, post stats), Edit Profile (with avatar upload max 2MB & 160-char bio), Change Password, `My Posts` & `Archived` tabs, Upload Outbox (`Pending upload`, retry/remove), and Log out confirmation modal
 - **Public Profile (`/user/:id`)**: View another student's profile details and active posts
 - **Post Management**: Owner-only three-dot menu to Edit (`title`, `subject`, `type`, `tags`), Archive / Unarchive (archived posts never appear in feed, search, or saved lists), and Delete (with confirmation modal and storage cleanup)
+- **PWA & Offline Mode (`/offline`)**:
+  - Installable standalone web app manifest (`CN` icons `192x192`, `512x512`, and `512x512` maskable), app shell precaching, `beforeinstallprompt` install banner, and `"New version available - Refresh"` update prompt
+  - Save individual PDFs and images for offline reading in IndexedDB with progress indicator, storage usage stats, inline PDF/image viewer, and `"Clear all offline files"`
+  - Cached feed browsing (first 2 pages cached in IndexedDB + Workbox stale-while-revalidate runtime caching for `/api/posts`), `"You are offline. Showing saved content."` banner, and disabled online-only actions with tooltips when offline
+  - Offline upload outbox that auto-syncs pending uploads when connection returns
 
 ## Project Structure
 
 ```text
 .
-├── client/                 # React + Vite frontend
+├── client/                 # React + Vite PWA frontend
+│   ├── public/icons/       # 192x192, 512x512, and maskable CN PNG icons
 │   ├── src/
-│   │   ├── api/            # Health check and API client helpers
-│   │   ├── components/     # AuthForm, FeedControls, FeedList, PostCard, PostDetailPage, SavedPage, UploadForm, ProfilePage, PublicProfilePage, Modals
-│   │   ├── utils/          # Relative time formatting
+│   │   ├── api/            # Health check, API client, and blob download with progress
+│   │   ├── components/     # AuthForm, FeedControls, FeedList, PostCard, PostDetailPage, SavedPage, OfflinePage, PwaPrompts, UploadForm, ProfilePage, PublicProfilePage, Modals
+│   │   ├── utils/          # Relative time formatting and IndexedDB stores (offlineDb.js)
 │   │   ├── App.jsx
 │   │   └── index.css
+│   ├── vite.config.js      # Vite + VitePWA manifest & Workbox caching
 │   ├── .env.example
 │   └── package.json
 ├── server/                 # Express + Mongoose backend
@@ -100,7 +107,14 @@ cd client
 npm run dev
 ```
 
-Open `http://localhost:5173` (or `http://127.0.0.1:5173`) in your browser.
+To preview the production PWA build with service worker and offline app shell caching:
+```bash
+cd client
+npm run build
+npm run preview
+```
+
+Open `http://localhost:5173` (or `http://localhost:4173` for `npm run preview`).
 
 ### 4. Verify Health Endpoint
 

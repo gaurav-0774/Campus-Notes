@@ -5,11 +5,17 @@ export default function SavedPage({
   loading,
   error,
   user,
+  isOnline = true,
+  offlineIds,
+  offlineProgressMap,
   onRetry,
   onOpenUser,
   onOpenPost,
   onLikePost,
   onSavePost,
+  onSaveOffline,
+  onRemoveOffline,
+  onOpenOffline,
   onEditPost,
   onArchivePost,
   onDeletePost,
@@ -38,11 +44,17 @@ export default function SavedPage({
         loading={loading}
         error={error}
         user={user}
+        isOnline={isOnline}
+        offlineIds={offlineIds}
+        offlineProgressMap={offlineProgressMap}
         onRetry={onRetry}
         onOpenUser={onOpenUser}
         onOpenPost={onOpenPost}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
+        onSaveOffline={onSaveOffline}
+        onRemoveOffline={onRemoveOffline}
+        onOpenOffline={onOpenOffline}
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}

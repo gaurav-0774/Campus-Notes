@@ -26,7 +26,9 @@ function formatBytes(bytes) {
 
 export default function UploadForm({
   user,
+  isOnline = true,
   onUploaded,
+  onQueueOffline,
   onCancel,
   onApiUnreachable,
   createPostFn,
@@ -91,16 +93,38 @@ export default function UploadForm({
       return;
     }
 
-    const formData = new FormData();
-    formData.append("title", title.trim());
-    formData.append("subject", subject.trim());
-    formData.append("course", course.trim());
-    formData.append("year", year.trim());
-    formData.append("type", type);
-    if (tags.trim()) {
-      formData.append("tags", tags.trim());
+    const payload = {
+      title: title.trim(),
+      subject: subject.trim(),
+      course: course.trim(),
+      year: year.trim(),
+      type,
+      tags: tags.trim(),
+      file,
+    };
+
+    if (!isOnline) {
+      setSubmitting(true);
+      try {
+        await onQueueOffline(payload);
+      } catch (err) {
+        setError(err?.message || "Could not save to offline outbox.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
     }
-    formData.append("file", file);
+
+    const formData = new FormData();
+    formData.append("title", payload.title);
+    formData.append("subject", payload.subject);
+    formData.append("course", payload.course);
+    formData.append("year", payload.year);
+    formData.append("type", payload.type);
+    if (payload.tags) {
+      formData.append("tags", payload.tags);
+    }
+    formData.append("file", payload.file);
 
     setSubmitting(true);
     try {
@@ -108,6 +132,16 @@ export default function UploadForm({
       onUploaded(data.post);
     } catch (err) {
       if (err?.name === "ApiUnreachableError") {
+        // Fallback smoothly into offline outbox if connection dropped mid-submit
+        if (!navigator.onLine) {
+          try {
+            await onQueueOffline(payload);
+            return;
+          } catch (queueErr) {
+            setError(queueErr?.message || "Could not queue upload offline.");
+            return;
+          }
+        }
         onApiUnreachable(err.message);
       } else {
         setError(err?.message || "Upload failed. Please try again.");
@@ -135,6 +169,14 @@ export default function UploadForm({
           Back
         </button>
       </div>
+
+      {!isOnline ? (
+        <div className="info-banner" role="status">
+          You are offline. Submitting will save this post to your{" "}
+          <strong>Upload Outbox</strong> and publish it automatically when
+          you&apos;re back online.
+        </div>
+      ) : null}
 
       {error ? (
         <div className="status-banner error compact" role="alert">
@@ -277,7 +319,13 @@ export default function UploadForm({
           className="btn btn-primary btn-full"
           disabled={submitting}
         >
-          {submitting ? "Uploading..." : `Publish ${type}`}
+          {submitting
+            ? isOnline
+              ? "Uploading..."
+              : "Saving to outbox..."
+            : isOnline
+              ? `Publish ${type}`
+              : `Save ${type} to Outbox`}
         </button>
       </form>
     </section>

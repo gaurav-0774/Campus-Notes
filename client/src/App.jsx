@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addPostComment,
   changeMyPassword,
   createPost,
   deleteComment,
   deletePost,
+  downloadPostBlobWithProgress,
   fetchCurrentUser,
   fetchMyPosts,
   fetchMyProfile,
@@ -14,8 +15,10 @@ import {
   fetchSavedPosts,
   fetchUserProfile,
   getStoredToken,
+  getStoredUser,
   loginUser,
   setStoredToken,
+  setStoredUser,
   signupUser,
   toggleArchivePost,
   toggleLikePost,
@@ -30,15 +33,35 @@ import ConfirmModal from "./components/ConfirmModal.jsx";
 import EditPostModal from "./components/EditPostModal.jsx";
 import FeedControls from "./components/FeedControls.jsx";
 import FeedList from "./components/FeedList.jsx";
+import OfflinePage from "./components/OfflinePage.jsx";
 import PostDetailPage from "./components/PostDetailPage.jsx";
 import ProfilePage from "./components/ProfilePage.jsx";
 import PublicProfilePage from "./components/PublicProfilePage.jsx";
+import PwaPrompts from "./components/PwaPrompts.jsx";
 import SavedPage from "./components/SavedPage.jsx";
 import UploadForm from "./components/UploadForm.jsx";
+import {
+  addOutboxItem,
+  clearOfflinePosts,
+  getCachedFeedPages,
+  getCachedPostDetail,
+  getOfflinePost,
+  getOfflinePosts,
+  getOfflineStorageStats,
+  getOutboxItems,
+  removeOfflinePost,
+  removeOutboxItem,
+  removePostFromCaches,
+  saveFeedCachePage,
+  saveOfflinePost,
+  savePostDetailCache,
+  updateOutboxItem,
+} from "./utils/offlineDb.js";
 
 function parseRoute(pathname) {
   if (pathname === "/profile") return { name: "profile" };
   if (pathname === "/saved") return { name: "saved" };
+  if (pathname === "/offline") return { name: "offline" };
   if (pathname === "/upload") return { name: "upload" };
   if (pathname === "/login") return { name: "auth", mode: "login" };
   if (pathname === "/signup") return { name: "auth", mode: "signup" };
@@ -71,7 +94,43 @@ function removePostFromList(list, postId) {
   return list.filter((item) => item.id !== postId);
 }
 
+function filterOfflinePostsLocally(list, { search, activeFilters, activeSort }) {
+  let result = (list || []).filter((post) => !post.isArchived);
+  if (activeFilters?.type) {
+    result = result.filter((p) => p.type === activeFilters.type);
+  }
+  if (activeFilters?.course) {
+    const c = activeFilters.course.toLowerCase();
+    result = result.filter((p) => (p.course || "").toLowerCase() === c);
+  }
+  if (activeFilters?.year) {
+    const y = activeFilters.year.toLowerCase();
+    result = result.filter((p) => (p.year || "").toLowerCase() === y);
+  }
+  if (activeFilters?.subject) {
+    const s = activeFilters.subject.toLowerCase();
+    result = result.filter((p) => (p.subject || "").toLowerCase() === s);
+  }
+  if (search) {
+    const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
+    result = result.filter((p) => {
+      const hay = [p.title, p.subject, ...(p.tags || [])]
+        .join(" ")
+        .toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }
+  if (activeSort === "likes") {
+    return [...result].sort((a, b) => (b.likesCount ?? 0) - (a.likesCount ?? 0));
+  }
+  return sortNewestFirst(result);
+}
+
 export default function App() {
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
+
   const [apiStatus, setApiStatus] = useState({
     checking: true,
     reachable: true,
@@ -83,7 +142,7 @@ export default function App() {
   const [pendingPath, setPendingPath] = useState("");
   const [authPrompt, setAuthPrompt] = useState("");
 
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => getStoredUser());
   const [authChecking, setAuthChecking] = useState(true);
 
   // Feed discovery state
@@ -113,6 +172,22 @@ export default function App() {
   const [savedPosts, setSavedPosts] = useState([]);
   const [savedLoading, setSavedLoading] = useState(false);
   const [savedError, setSavedError] = useState("");
+
+  // Offline reading library state
+  const [offlineItems, setOfflineItems] = useState([]);
+  const [offlineStats, setOfflineStats] = useState({
+    count: 0,
+    totalBytes: 0,
+    quotaBytes: null,
+    usageBytes: null,
+  });
+  const [offlineLoading, setOfflineLoading] = useState(true);
+  const [selectedOfflinePostId, setSelectedOfflinePostId] = useState("");
+  const [offlineProgressMap, setOfflineProgressMap] = useState({});
+
+  // Offline upload outbox state
+  const [outboxItems, setOutboxItems] = useState([]);
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
 
   // Own profile header & tab state
   const [profileStats, setProfileStats] = useState({
@@ -152,11 +227,17 @@ export default function App() {
   const myPostsReqIdRef = useRef(0);
   const publicReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
+  const syncingOutboxRef = useRef(false);
 
   const userId = user?.id || "";
   const routeName = route.name;
   const publicUserId = route.name === "public-profile" ? route.userId : "";
   const detailPostId = route.name === "post-detail" ? route.postId : "";
+
+  const offlineIds = useMemo(
+    () => new Set(offlineItems.map((item) => String(item.id))),
+    [offlineItems]
+  );
 
   const showToast = useCallback((message, type = "success") => {
     setToast({ message, type });
@@ -197,6 +278,44 @@ export default function App() {
     return () => window.removeEventListener("popstate", handlePopState);
   }, []);
 
+  const refreshOfflineLibrary = useCallback(async () => {
+    setOfflineLoading(true);
+    try {
+      const [items, stats] = await Promise.all([
+        getOfflinePosts(),
+        getOfflineStorageStats(),
+      ]);
+      setOfflineItems(items);
+      setOfflineStats(stats);
+    } catch {
+      // Keep previous list if IndexedDB read fails
+    } finally {
+      setOfflineLoading(false);
+    }
+  }, []);
+
+  const refreshOutbox = useCallback(async (uid) => {
+    if (!uid) {
+      setOutboxItems([]);
+      return [];
+    }
+    try {
+      const items = await getOutboxItems(uid);
+      setOutboxItems(items);
+      return items;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshOfflineLibrary();
+  }, [refreshOfflineLibrary]);
+
+  useEffect(() => {
+    refreshOutbox(userId);
+  }, [userId, refreshOutbox]);
+
   const markApiUnreachable = useCallback((message) => {
     setApiStatus({
       checking: false,
@@ -215,11 +334,44 @@ export default function App() {
       activeSort = sort,
     } = {}) => {
       const reqId = ++feedReqIdRef.current;
+      const isDefaultFeed =
+        !search &&
+        !activeFilters.type &&
+        !activeFilters.course &&
+        !activeFilters.year &&
+        !activeFilters.subject &&
+        activeSort === "newest";
+
       if (append) {
         setLoadingMore(true);
       } else {
         setPostsLoading(true);
         setPostsError("");
+      }
+
+      if (!navigator.onLine) {
+        try {
+          const cached = await getCachedFeedPages();
+          if (reqId !== feedReqIdRef.current) return;
+          const filtered = filterOfflinePostsLocally(cached?.posts || [], {
+            search,
+            activeFilters,
+            activeSort,
+          });
+          setPosts(filtered);
+          setFeedPage(1);
+          setFeedTotal(filtered.length);
+          setFeedHasMore(false);
+          if (cached?.filterOptions) {
+            setFilterOptions(cached.filterOptions);
+          }
+        } finally {
+          if (reqId === feedReqIdRef.current) {
+            setPostsLoading(false);
+            setLoadingMore(false);
+          }
+        }
+        return;
       }
 
       try {
@@ -251,10 +403,21 @@ export default function App() {
         if (data.filterOptions) {
           setFilterOptions(data.filterOptions);
         }
+
+        if (isDefaultFeed && (page === 1 || page === 2)) {
+          await saveFeedCachePage(page, data);
+        }
       } catch (err) {
         if (reqId !== feedReqIdRef.current) return;
         if (err?.name === "ApiUnreachableError") {
-          markApiUnreachable(err.message);
+          const cached = await getCachedFeedPages();
+          if (cached?.posts?.length && !navigator.onLine) {
+            setPosts(cached.posts);
+            setFeedTotal(cached.posts.length);
+            setFeedHasMore(false);
+          } else {
+            markApiUnreachable(err.message);
+          }
         } else if (append) {
           showToast(err?.message || "Failed to load more posts.", "error");
         } else {
@@ -281,7 +444,11 @@ export default function App() {
     } catch (err) {
       if (reqId !== savedReqIdRef.current) return;
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        if (navigator.onLine) {
+          markApiUnreachable(err.message);
+        } else {
+          setSavedError("Saved bookmarks cannot be fetched while offline.");
+        }
       } else {
         setSavedError(err?.message || "Failed to load saved posts.");
       }
@@ -294,12 +461,19 @@ export default function App() {
 
   const loadProfileHeader = useCallback(async () => {
     const reqId = ++profileReqIdRef.current;
+    if (!navigator.onLine) {
+      setProfileLoading(false);
+      setProfileError("");
+      return;
+    }
+
     setProfileLoading(true);
     setProfileError("");
     try {
       const meData = await fetchMyProfile();
       if (reqId !== profileReqIdRef.current) return;
       setUser(meData.user);
+      setStoredUser(meData.user);
       setProfileStats(
         meData.stats || {
           totalPosts: 0,
@@ -310,7 +484,9 @@ export default function App() {
     } catch (err) {
       if (reqId !== profileReqIdRef.current) return;
       if (err?.name === "ApiUnreachableError") {
-        markApiUnreachable(err.message);
+        if (navigator.onLine) {
+          markApiUnreachable(err.message);
+        }
       } else {
         setProfileError(err?.message || "Failed to load profile header.");
       }
@@ -324,6 +500,11 @@ export default function App() {
   const loadProfilePosts = useCallback(
     async (status) => {
       const reqId = ++myPostsReqIdRef.current;
+      if (!navigator.onLine) {
+        setMyPostsLoading(false);
+        return;
+      }
+
       setMyPostsLoading(true);
       setMyPostsError("");
       try {
@@ -337,7 +518,9 @@ export default function App() {
       } catch (err) {
         if (reqId !== myPostsReqIdRef.current) return;
         if (err?.name === "ApiUnreachableError") {
-          markApiUnreachable(err.message);
+          if (navigator.onLine) {
+            markApiUnreachable(err.message);
+          }
         } else {
           setMyPostsError(err?.message || "Failed to load your posts.");
         }
@@ -363,7 +546,11 @@ export default function App() {
       } catch (err) {
         if (reqId !== publicReqIdRef.current) return;
         if (err?.name === "ApiUnreachableError") {
-          markApiUnreachable(err.message);
+          if (navigator.onLine) {
+            markApiUnreachable(err.message);
+          } else {
+            setPublicError("Student profiles require an internet connection.");
+          }
         } else {
           setPublicError(err?.message || "Failed to load student profile.");
         }
@@ -381,6 +568,31 @@ export default function App() {
       const reqId = ++detailReqIdRef.current;
       setDetailLoading(true);
       setDetailError("");
+
+      if (!navigator.onLine) {
+        try {
+          const [cachedDetail, offlineEntry] = await Promise.all([
+            getCachedPostDetail(targetPostId),
+            getOfflinePost(targetPostId),
+          ]);
+          if (reqId !== detailReqIdRef.current) return;
+          if (cachedDetail?.post) {
+            setDetailPost(cachedDetail.post);
+            setDetailComments(cachedDetail.comments || []);
+          } else if (offlineEntry?.post) {
+            setDetailPost(offlineEntry.post);
+            setDetailComments([]);
+          } else {
+            setDetailError("This post is not available offline.");
+          }
+        } finally {
+          if (reqId === detailReqIdRef.current) {
+            setDetailLoading(false);
+          }
+        }
+        return;
+      }
+
       try {
         const [postData, commentsData] = await Promise.all([
           fetchPostById(targetPostId),
@@ -389,10 +601,17 @@ export default function App() {
         if (reqId !== detailReqIdRef.current) return;
         setDetailPost(postData.post);
         setDetailComments(commentsData.comments || []);
+        await savePostDetailCache(postData.post, commentsData.comments || []);
       } catch (err) {
         if (reqId !== detailReqIdRef.current) return;
         if (err?.name === "ApiUnreachableError") {
-          markApiUnreachable(err.message);
+          const cachedDetail = await getCachedPostDetail(targetPostId);
+          if (cachedDetail?.post && !navigator.onLine) {
+            setDetailPost(cachedDetail.post);
+            setDetailComments(cachedDetail.comments || []);
+          } else {
+            markApiUnreachable(err.message);
+          }
         } else {
           setDetailError(err?.message || "Failed to load post details.");
         }
@@ -405,7 +624,102 @@ export default function App() {
     [markApiUnreachable]
   );
 
+  const uploadSingleOutboxItem = useCallback(async (item) => {
+    const formData = new FormData();
+    formData.append("title", item.title);
+    formData.append("subject", item.subject);
+    formData.append("course", item.course);
+    formData.append("year", item.year);
+    formData.append("type", item.type);
+    if (item.tags) {
+      formData.append("tags", item.tags);
+    }
+    const fileToUpload = new File([item.fileBlob], item.fileName, {
+      type: item.mimeType || item.fileBlob?.type || "application/octet-stream",
+    });
+    formData.append("file", fileToUpload);
+    return createPost(formData);
+  }, []);
+
+  const syncOutbox = useCallback(
+    async (uid) => {
+      if (!uid || !navigator.onLine || syncingOutboxRef.current) return;
+
+      const items = await getOutboxItems(uid);
+      const pending = items.filter((entry) => entry.status === "pending");
+      if (pending.length === 0) return;
+
+      syncingOutboxRef.current = true;
+      setSyncingOutbox(true);
+      let uploadedCount = 0;
+      let failedCount = 0;
+
+      try {
+        for (const item of pending) {
+          if (!navigator.onLine) break;
+
+          await updateOutboxItem(item.id, { status: "uploading", errorMessage: "" });
+          await refreshOutbox(uid);
+
+          try {
+            const data = await uploadSingleOutboxItem(item);
+            await removeOutboxItem(item.id);
+            uploadedCount += 1;
+            if (data?.post) {
+              setPosts((prev) => [data.post, ...prev]);
+              setFeedTotal((prev) => prev + 1);
+              setMyActivePosts((prev) => [data.post, ...prev]);
+              setProfileStats((prev) => ({
+                ...prev,
+                totalPosts: prev.totalPosts + 1,
+                activePosts: prev.activePosts + 1,
+              }));
+            }
+          } catch (err) {
+            failedCount += 1;
+            await updateOutboxItem(item.id, {
+              status: "failed",
+              errorMessage: err?.message || "Upload failed.",
+            });
+          }
+        }
+
+        await refreshOutbox(uid);
+
+        if (uploadedCount > 0 && failedCount === 0) {
+          showToast("Your pending notes were uploaded");
+        } else if (failedCount > 0) {
+          showToast(
+            "Some pending uploads failed. Open Profile to retry.",
+            "error"
+          );
+        }
+      } finally {
+        syncingOutboxRef.current = false;
+        setSyncingOutbox(false);
+      }
+    },
+    [refreshOutbox, showToast, uploadSingleOutboxItem]
+  );
+
   const initializeApp = useCallback(async () => {
+    const token = getStoredToken();
+
+    if (!navigator.onLine) {
+      setIsOnline(false);
+      setApiStatus({
+        checking: false,
+        reachable: true,
+        healthy: true,
+        message: "Offline mode",
+      });
+      if (token) {
+        setUser(getStoredUser());
+      }
+      setAuthChecking(false);
+      return;
+    }
+
     setApiStatus((prev) => ({ ...prev, checking: true }));
     const health = await checkApiHealth();
 
@@ -417,17 +731,20 @@ export default function App() {
     });
 
     if (!health.reachable || !health.healthy) {
+      if (token) {
+        setUser(getStoredUser());
+      }
       setAuthChecking(false);
       setPostsLoading(false);
       return;
     }
 
-    const token = getStoredToken();
     if (token) {
       setAuthChecking(true);
       try {
         const me = await fetchCurrentUser();
         setUser(me.user);
+        setStoredUser(me.user);
       } catch (err) {
         if (err?.name === "ApiUnreachableError") {
           markApiUnreachable(err.message);
@@ -435,11 +752,14 @@ export default function App() {
           return;
         }
         setStoredToken("");
+        setStoredUser(null);
         setUser(null);
       } finally {
         setAuthChecking(false);
       }
     } else {
+      setStoredUser(null);
+      setUser(null);
       setAuthChecking(false);
     }
   }, [markApiUnreachable]);
@@ -448,9 +768,39 @@ export default function App() {
     initializeApp();
   }, [initializeApp]);
 
-  // Fetch page 1 of feed whenever route is feed (or search/filter/sort/userId changes)
+  // Listen to browser online / offline events
   useEffect(() => {
-    if (apiStatus.checking || authChecking || !apiStatus.healthy) return undefined;
+    function handleOffline() {
+      setIsOnline(false);
+    }
+
+    async function handleOnline() {
+      setIsOnline(true);
+      await initializeApp();
+      if (userId) {
+        await syncOutbox(userId);
+      }
+    }
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [initializeApp, syncOutbox, userId]);
+
+  // Auto-sync pending outbox items when app loads online with logged-in user
+  useEffect(() => {
+    if (isOnline && apiStatus.healthy && !authChecking && userId) {
+      syncOutbox(userId);
+    }
+  }, [isOnline, apiStatus.healthy, authChecking, userId, syncOutbox]);
+
+  // Fetch page 1 of feed whenever route is feed (or search/filter/sort/userId/online changes)
+  useEffect(() => {
+    if (apiStatus.checking || authChecking) return undefined;
+    if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "feed") return undefined;
 
     loadFeed({
@@ -466,6 +816,7 @@ export default function App() {
   }, [
     routeName,
     userId,
+    isOnline,
     debouncedSearch,
     filters,
     sort,
@@ -477,8 +828,14 @@ export default function App() {
 
   // Saved posts route
   useEffect(() => {
-    if (apiStatus.checking || authChecking || !apiStatus.healthy) return undefined;
+    if (apiStatus.checking || authChecking) return undefined;
+    if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "saved" || !userId) return undefined;
+    if (!isOnline) {
+      setSavedError("Saved bookmarks cannot be loaded while offline. Visit Offline for downloaded files.");
+      setSavedLoading(false);
+      return undefined;
+    }
 
     loadSavedPostsData();
     return () => {
@@ -487,6 +844,7 @@ export default function App() {
   }, [
     routeName,
     userId,
+    isOnline,
     apiStatus.checking,
     apiStatus.healthy,
     authChecking,
@@ -495,7 +853,8 @@ export default function App() {
 
   // Profile header ONLY (never refetched on tab switch or user object mutation)
   useEffect(() => {
-    if (apiStatus.checking || authChecking || !apiStatus.healthy) return undefined;
+    if (apiStatus.checking || authChecking) return undefined;
+    if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "profile" || !userId) return undefined;
 
     loadProfileHeader();
@@ -505,6 +864,7 @@ export default function App() {
   }, [
     routeName,
     userId,
+    isOnline,
     apiStatus.checking,
     apiStatus.healthy,
     authChecking,
@@ -513,7 +873,8 @@ export default function App() {
 
   // Profile tab posts
   useEffect(() => {
-    if (apiStatus.checking || authChecking || !apiStatus.healthy) return undefined;
+    if (apiStatus.checking || authChecking) return undefined;
+    if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "profile" || !userId) return undefined;
 
     loadProfilePosts(profileTab);
@@ -523,6 +884,7 @@ export default function App() {
   }, [
     routeName,
     userId,
+    isOnline,
     profileTab,
     apiStatus.checking,
     apiStatus.healthy,
@@ -532,7 +894,8 @@ export default function App() {
 
   // Public profile route (/user/:id)
   useEffect(() => {
-    if (apiStatus.checking || authChecking || !apiStatus.healthy) return undefined;
+    if (apiStatus.checking || authChecking) return undefined;
+    if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "public-profile" || !userId || !publicUserId) {
       return undefined;
     }
@@ -545,6 +908,7 @@ export default function App() {
     routeName,
     publicUserId,
     userId,
+    isOnline,
     apiStatus.checking,
     apiStatus.healthy,
     authChecking,
@@ -553,7 +917,8 @@ export default function App() {
 
   // Post detail & comments route (/post/:id)
   useEffect(() => {
-    if (apiStatus.checking || authChecking || !apiStatus.healthy) return undefined;
+    if (apiStatus.checking || authChecking) return undefined;
+    if (isOnline && !apiStatus.healthy) return undefined;
     if (routeName !== "post-detail" || !detailPostId) return undefined;
 
     loadPostDetailData(detailPostId);
@@ -564,6 +929,7 @@ export default function App() {
     routeName,
     detailPostId,
     userId,
+    isOnline,
     apiStatus.checking,
     apiStatus.healthy,
     authChecking,
@@ -600,6 +966,11 @@ export default function App() {
     navigate("/saved");
   }
 
+  function handleOpenOfflineLibrary(postId = "") {
+    setSelectedOfflinePostId(postId);
+    navigate("/offline");
+  }
+
   function handleOpenProfile() {
     if (!user) {
       openAuth(
@@ -613,7 +984,7 @@ export default function App() {
   }
 
   function handleOpenPublicUser(targetId) {
-    if (!targetId) return;
+    if (!targetId || !isOnline) return;
     if (!user) {
       openAuth(
         "login",
@@ -636,6 +1007,7 @@ export default function App() {
 
   function handleAuthSuccess(token, authenticatedUser, mode) {
     setStoredToken(token);
+    setStoredUser(authenticatedUser);
     setUser(authenticatedUser);
     setAuthPrompt("");
     const currentPath =
@@ -658,9 +1030,11 @@ export default function App() {
 
   function handleLogout() {
     setStoredToken("");
+    setStoredUser(null);
     setUser(null);
     setProfileTab("active");
     setSavedPosts([]);
+    setOutboxItems([]);
     setMyActivePosts([]);
     setMyArchivedPosts([]);
     setProfileStats({ totalPosts: 0, archivedPosts: 0, activePosts: 0 });
@@ -684,6 +1058,106 @@ export default function App() {
     showToast("Your material is now live on the feed!");
   }
 
+  async function handleQueueOfflineUpload(payload) {
+    if (!user?.id) {
+      throw new Error("Please log in to queue uploads.");
+    }
+    await addOutboxItem({
+      userId: user.id,
+      title: payload.title,
+      subject: payload.subject,
+      course: payload.course,
+      year: payload.year,
+      type: payload.type,
+      tags: payload.tags,
+      fileBlob: payload.file,
+      fileName: payload.file.name,
+      mimeType: payload.file.type,
+      fileSize: payload.file.size,
+    });
+    await refreshOutbox(user.id);
+    navigate("/profile");
+    showToast("Saved to upload outbox. Will upload when online.");
+  }
+
+  async function handleRetryOutboxItem(item) {
+    if (!isOnline) return;
+    await updateOutboxItem(item.id, { status: "uploading", errorMessage: "" });
+    await refreshOutbox(userId);
+    try {
+      const data = await uploadSingleOutboxItem(item);
+      await removeOutboxItem(item.id);
+      await refreshOutbox(userId);
+      if (data?.post) {
+        setPosts((prev) => [data.post, ...prev]);
+        setFeedTotal((prev) => prev + 1);
+        setMyActivePosts((prev) => [data.post, ...prev]);
+        setProfileStats((prev) => ({
+          ...prev,
+          totalPosts: prev.totalPosts + 1,
+          activePosts: prev.activePosts + 1,
+        }));
+      }
+      showToast("Your pending notes were uploaded");
+    } catch (err) {
+      await updateOutboxItem(item.id, {
+        status: "failed",
+        errorMessage: err?.message || "Upload failed.",
+      });
+      await refreshOutbox(userId);
+      showToast(err?.message || "Retry failed.", "error");
+    }
+  }
+
+  async function handleRemoveOutboxItem(itemId) {
+    await removeOutboxItem(itemId);
+    await refreshOutbox(userId);
+    showToast("Removed from upload outbox.");
+  }
+
+  async function handleSaveOffline(post) {
+    if (!isOnline) {
+      showToast("Connect to the internet to download for offline reading.", "error");
+      return;
+    }
+    setOfflineProgressMap((prev) => ({ ...prev, [post.id]: 0 }));
+    try {
+      const blob = await downloadPostBlobWithProgress(post, (pct) => {
+        setOfflineProgressMap((prev) => ({ ...prev, [post.id]: pct }));
+      });
+      await saveOfflinePost(post, blob);
+      await refreshOfflineLibrary();
+      showToast("Saved for offline reading!");
+    } catch (err) {
+      showToast(
+        err?.message || "Failed to save file for offline reading.",
+        "error"
+      );
+    } finally {
+      setOfflineProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[post.id];
+        return next;
+      });
+    }
+  }
+
+  async function handleRemoveOffline(postId) {
+    await removeOfflinePost(postId);
+    if (selectedOfflinePostId === postId) {
+      setSelectedOfflinePostId("");
+    }
+    await refreshOfflineLibrary();
+    showToast("Removed from offline storage.");
+  }
+
+  async function handleClearAllOffline() {
+    await clearOfflinePosts();
+    setSelectedOfflinePostId("");
+    await refreshOfflineLibrary();
+    showToast("Cleared all offline files.");
+  }
+
   function updatePostAcrossLists(postId, updater) {
     setPosts((prev) => updatePostInList(prev, postId, updater));
     setSavedPosts((prev) => updatePostInList(prev, postId, updater));
@@ -694,6 +1168,7 @@ export default function App() {
   }
 
   async function handleToggleLike(post) {
+    if (!isOnline) return;
     if (!user) {
       openAuth(
         "login",
@@ -747,6 +1222,7 @@ export default function App() {
   }
 
   async function handleToggleSave(post) {
+    if (!isOnline) return;
     if (!user) {
       openAuth(
         "login",
@@ -863,6 +1339,7 @@ export default function App() {
     const data = await updateMyProfile(formData);
     const updatedUser = data.user;
     setUser(updatedUser);
+    setStoredUser(updatedUser);
 
     const syncUploader = (list) =>
       list.map((p) =>
@@ -958,6 +1435,7 @@ export default function App() {
         archivedPosts: prev.archivedPosts + 1,
         activePosts: Math.max(0, prev.activePosts - 1),
       }));
+      removePostFromCaches(post.id);
     } else {
       setMyArchivedPosts((prev) => removePostFromList(prev, post.id));
       setMyActivePosts((prev) => sortNewestFirst([optimisticPost, ...prev]));
@@ -1041,6 +1519,7 @@ export default function App() {
 
     try {
       await deletePost(post.id);
+      await removePostFromCaches(post.id);
       if (routeName === "post-detail" && detailPostId === post.id) {
         setDetailPost(null);
         navigate("/");
@@ -1085,8 +1564,11 @@ export default function App() {
       sort !== "newest"
   );
 
-  const isUnavailable =
-    !apiStatus.checking && (!apiStatus.reachable || !apiStatus.healthy);
+  const isApiDownWhileOnline =
+    isOnline &&
+    !apiStatus.checking &&
+    (!apiStatus.reachable || !apiStatus.healthy) &&
+    routeName !== "offline";
 
   const showAuthScreen =
     route.name === "auth" ||
@@ -1097,6 +1579,11 @@ export default function App() {
       !user);
 
   const authMode = route.name === "auth" ? route.mode : "login";
+
+  const activeOfflineRecord = useMemo(
+    () => offlineItems.find((item) => item.id === detailPostId) || null,
+    [offlineItems, detailPostId]
+  );
 
   return (
     <div className="app-shell">
@@ -1127,6 +1614,8 @@ export default function App() {
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
+                  disabled={!isOnline}
+                  title={!isOnline ? "Unavailable while offline" : undefined}
                   onClick={() => openAuth("login")}
                 >
                   Log in
@@ -1134,6 +1623,8 @@ export default function App() {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={!isOnline}
+                  title={!isOnline ? "Unavailable while offline" : undefined}
                   onClick={() => openAuth("signup")}
                 >
                   Sign up
@@ -1145,6 +1636,21 @@ export default function App() {
       </header>
 
       <main className="container">
+        <PwaPrompts />
+
+        {!isOnline ? (
+          <div className="offline-banner" role="status">
+            <span>You are offline. Showing saved content.</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => handleOpenOfflineLibrary("")}
+            >
+              Offline ({offlineStats.count})
+            </button>
+          </div>
+        ) : null}
+
         {toast ? (
           <div
             className={`toast-banner ${toast.type === "error" ? "error" : ""}`}
@@ -1168,13 +1674,13 @@ export default function App() {
             <p className="status-title">Loading CampusNotes...</p>
             <p className="muted">Connecting to the college notes feed</p>
           </div>
-        ) : isUnavailable ? (
+        ) : isApiDownWhileOnline ? (
           <div className="status-banner error" role="alert">
             <h1 className="status-title">
               {apiStatus.reachable ? "Database Unavailable" : "API Unreachable"}
             </h1>
             <p className="status-text">{apiStatus.message}</p>
-            <div style={{ marginTop: "14px" }}>
+            <div className="profile-action-row" style={{ marginTop: "14px" }}>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -1182,6 +1688,15 @@ export default function App() {
               >
                 Retry Connection
               </button>
+              {offlineStats.count > 0 ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => handleOpenOfflineLibrary("")}
+                >
+                  Open Offline Library ({offlineStats.count})
+                </button>
+              ) : null}
             </div>
           </div>
         ) : showAuthScreen ? (
@@ -1205,10 +1720,23 @@ export default function App() {
             signupFn={signupUser}
             loginFn={loginUser}
           />
+        ) : route.name === "offline" ? (
+          <OfflinePage
+            items={offlineItems}
+            stats={offlineStats}
+            loading={offlineLoading}
+            selectedPostId={selectedOfflinePostId}
+            onSelectPost={setSelectedOfflinePostId}
+            onRemoveItem={handleRemoveOffline}
+            onClearAll={handleClearAllOffline}
+            onBackToFeed={() => navigate("/")}
+          />
         ) : route.name === "upload" && user ? (
           <UploadForm
             user={user}
+            isOnline={isOnline}
             onUploaded={handleUploaded}
+            onQueueOffline={handleQueueOfflineUpload}
             onCancel={() => navigate("/")}
             onApiUnreachable={markApiUnreachable}
             createPostFn={createPost}
@@ -1219,11 +1747,17 @@ export default function App() {
             loading={savedLoading}
             error={savedError}
             user={user}
+            isOnline={isOnline}
+            offlineIds={offlineIds}
+            offlineProgressMap={offlineProgressMap}
             onRetry={loadSavedPostsData}
             onOpenUser={handleOpenPublicUser}
             onOpenPost={handleOpenPostDetail}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
+            onSaveOffline={handleSaveOffline}
+            onRemoveOffline={handleRemoveOffline}
+            onOpenOffline={handleOpenOfflineLibrary}
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
@@ -1233,6 +1767,13 @@ export default function App() {
           <ProfilePage
             user={user}
             stats={profileStats}
+            isOnline={isOnline}
+            offlineIds={offlineIds}
+            offlineProgressMap={offlineProgressMap}
+            outboxItems={outboxItems}
+            syncingOutbox={syncingOutbox}
+            onRetryOutboxItem={handleRetryOutboxItem}
+            onRemoveOutboxItem={handleRemoveOutboxItem}
             profileLoading={profileLoading}
             profileError={profileError}
             onRetryProfile={loadProfileHeader}
@@ -1249,6 +1790,9 @@ export default function App() {
             onOpenPost={handleOpenPostDetail}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
+            onSaveOffline={handleSaveOffline}
+            onRemoveOffline={handleRemoveOffline}
+            onOpenOffline={handleOpenOfflineLibrary}
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
@@ -1263,12 +1807,18 @@ export default function App() {
             loading={publicLoading}
             error={publicError}
             currentUser={user}
+            isOnline={isOnline}
+            offlineIds={offlineIds}
+            offlineProgressMap={offlineProgressMap}
             onBack={() => navigate("/")}
             onRetry={() => loadPublicProfileData(route.userId)}
             onOpenUser={handleOpenPublicUser}
             onOpenPost={handleOpenPostDetail}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
+            onSaveOffline={handleSaveOffline}
+            onRemoveOffline={handleRemoveOffline}
+            onOpenOffline={handleOpenOfflineLibrary}
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
@@ -1280,11 +1830,18 @@ export default function App() {
             loading={detailLoading}
             error={detailError}
             currentUser={user}
+            isOnline={isOnline}
+            isOfflineSaved={Boolean(detailPost && offlineIds.has(String(detailPost.id)))}
+            offlineProgress={detailPost ? offlineProgressMap[detailPost.id] ?? null : null}
+            offlineRecord={activeOfflineRecord}
             onBack={() => navigate("/")}
             onRetry={() => loadPostDetailData(route.postId)}
             onOpenUser={handleOpenPublicUser}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
+            onSaveOffline={handleSaveOffline}
+            onRemoveOffline={handleRemoveOffline}
+            onOpenOffline={handleOpenOfflineLibrary}
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
@@ -1311,6 +1868,8 @@ export default function App() {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={!isOnline}
+                  title={!isOnline ? "Unavailable while offline" : undefined}
                   onClick={() => openAuth("signup")}
                 >
                   Join Now
@@ -1352,6 +1911,9 @@ export default function App() {
               loading={postsLoading}
               error={postsError}
               user={user}
+              isOnline={isOnline}
+              offlineIds={offlineIds}
+              offlineProgressMap={offlineProgressMap}
               onRetry={() => loadFeed({ page: 1, append: false })}
               onGoUpload={handleOpenUpload}
               onGoAuth={() => openAuth("signup")}
@@ -1359,6 +1921,9 @@ export default function App() {
               onOpenPost={handleOpenPostDetail}
               onLikePost={handleToggleLike}
               onSavePost={handleToggleSave}
+              onSaveOffline={handleSaveOffline}
+              onRemoveOffline={handleRemoveOffline}
+              onOpenOffline={handleOpenOfflineLibrary}
               onEditPost={(post) => setEditingPost(post)}
               onArchivePost={handleToggleArchive}
               onDeletePost={(post) => setDeletingPost(post)}
@@ -1372,7 +1937,7 @@ export default function App() {
         )}
       </main>
 
-      {!isUnavailable && !apiStatus.checking ? (
+      {!isApiDownWhileOnline && !apiStatus.checking ? (
         <nav className="bottom-nav" aria-label="Primary navigation">
           <div className="bottom-nav-inner">
             <button
@@ -1396,6 +1961,19 @@ export default function App() {
                 <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
               </svg>
               <span>Saved</span>
+            </button>
+
+            <button
+              type="button"
+              className={`nav-tab ${route.name === "offline" ? "active" : ""}`}
+              onClick={() => handleOpenOfflineLibrary("")}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Offline</span>
             </button>
 
             <button
