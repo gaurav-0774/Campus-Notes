@@ -127,6 +127,8 @@ export function formatPost(postDoc, currentUser = null) {
     mimeType: postDoc.mimeType,
     fileSize: postDoc.fileSize,
     storage: postDoc.storage,
+    cloudinaryPublicId: postDoc.cloudinaryPublicId || "",
+    cloudinaryResourceType: postDoc.cloudinaryResourceType || "",
     uploader: {
       id: uploader._id || uploader.id || null,
       name: uploader.name || "Unknown Student",

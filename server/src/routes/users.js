@@ -80,6 +80,7 @@ router.put(
   avatarUploadMiddleware.single("avatar"),
   verifyAvatarFileMime,
   async (req, res, next) => {
+    let uploaded = null;
     try {
       if (!ensureDbReady(res)) return;
 
@@ -88,6 +89,8 @@ router.put(
       const year = asTrimmedString(req.body.year);
       const bio =
         req.body.bio !== undefined ? asTrimmedString(req.body.bio) : undefined;
+      const shouldRemoveAvatar =
+        req.body.removeAvatar === "true" || req.body.removeAvatar === true;
 
       if (!name || name.length < 2) {
         return res
@@ -124,13 +127,21 @@ router.put(
         storage: user.avatarStorage,
         fileUrl: user.avatar,
         cloudinaryPublicId: user.avatarPublicId,
+        cloudinaryResourceType: user.avatarResourceType || "",
+        mimeType: "image/jpeg",
       };
 
       if (req.file) {
-        const uploaded = await saveUploadedFile(req.file, "campusnotes/avatars");
+        uploaded = await saveUploadedFile(req.file, "campusnotes/avatars");
         user.avatar = uploaded.fileUrl;
         user.avatarStorage = uploaded.storage;
         user.avatarPublicId = uploaded.cloudinaryPublicId;
+        user.avatarResourceType = uploaded.cloudinaryResourceType || "";
+      } else if (shouldRemoveAvatar) {
+        user.avatar = "";
+        user.avatarStorage = "";
+        user.avatarPublicId = "";
+        user.avatarResourceType = "";
       }
 
       user.name = name;
@@ -142,7 +153,11 @@ router.put(
 
       await user.save();
 
-      if (req.file && previousAvatar.fileUrl && previousAvatar.storage) {
+      if (
+        (req.file || shouldRemoveAvatar) &&
+        previousAvatar.fileUrl &&
+        previousAvatar.storage
+      ) {
         await deleteStoredFile(previousAvatar);
       }
 
@@ -150,6 +165,12 @@ router.put(
         user: user.toPublicJSON(),
       });
     } catch (error) {
+      if (uploaded) {
+        await deleteStoredFile({
+          ...uploaded,
+          mimeType: req.file?.mimetype || "image/jpeg",
+        });
+      }
       if (error.name === "ValidationError") {
         const firstMessage = Object.values(error.errors)[0]?.message;
         return res
@@ -160,6 +181,42 @@ router.put(
     }
   }
 );
+
+router.delete("/me/avatar", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    const previousAvatar = {
+      storage: user.avatarStorage,
+      fileUrl: user.avatar,
+      cloudinaryPublicId: user.avatarPublicId,
+      cloudinaryResourceType: user.avatarResourceType || "",
+      mimeType: "image/jpeg",
+    };
+
+    user.avatar = "";
+    user.avatarStorage = "";
+    user.avatarPublicId = "";
+    user.avatarResourceType = "";
+    await user.save();
+
+    if (previousAvatar.fileUrl && previousAvatar.storage) {
+      await deleteStoredFile(previousAvatar);
+    }
+
+    return res.status(200).json({
+      message: "Avatar deleted successfully.",
+      user: user.toPublicJSON(),
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
 
 router.put("/me/password", requireAuth, async (req, res, next) => {
   try {

@@ -181,6 +181,7 @@ router.post(
   uploadMiddleware.single("file"),
   verifyPostFileMime,
   async (req, res, next) => {
+    let stored = null;
     try {
       if (!ensureDbReady(res)) return;
 
@@ -214,7 +215,7 @@ router.post(
           ? customTags
           : normalizeTags([type, subject, course, year]);
 
-      const stored = await saveUploadedFile(req.file, "campusnotes");
+      stored = await saveUploadedFile(req.file, "campusnotes");
 
       const createdPost = await Post.create({
         title,
@@ -231,6 +232,7 @@ router.post(
         fileSize: req.file.size,
         storage: stored.storage,
         cloudinaryPublicId: stored.cloudinaryPublicId,
+        cloudinaryResourceType: stored.cloudinaryResourceType || "",
         uploader: req.user._id,
       });
 
@@ -242,6 +244,12 @@ router.post(
         post: formatPost(populated, req.user),
       });
     } catch (error) {
+      if (stored) {
+        await deleteStoredFile({
+          ...stored,
+          mimeType: req.file?.mimetype || "",
+        });
+      }
       if (error.name === "ValidationError") {
         const firstMessage = Object.values(error.errors)[0]?.message;
         return res
@@ -385,6 +393,7 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
       storage: post.storage,
       fileUrl: post.fileUrl,
       cloudinaryPublicId: post.cloudinaryPublicId,
+      cloudinaryResourceType: post.cloudinaryResourceType || "",
       mimeType: post.mimeType,
     };
 
@@ -679,13 +688,26 @@ router.get("/:id/download", async (req, res, next) => {
 
     const remoteResponse = await fetch(post.fileUrl);
     if (!remoteResponse.ok) {
+      console.error(
+        `Remote file fetch failed (${remoteResponse.status}) for ${post._id}`
+      );
       return res.status(502).json({ message: "Unable to download remote file." });
     }
 
     const arrayBuffer = await remoteResponse.arrayBuffer();
+    const fallbackName = String(post.fileName || "campusnotes-file").replace(
+      /["\\;\r\n]/g,
+      "_"
+    );
+    res.setHeader(
+      "Access-Control-Expose-Headers",
+      "Content-Disposition, Content-Length"
+    );
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="${encodeURIComponent(post.fileName)}"`
+      `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodeURIComponent(
+        post.fileName || fallbackName
+      )}`
     );
     res.setHeader("Content-Type", post.mimeType || "application/octet-stream");
     return res.send(Buffer.from(arrayBuffer));

@@ -37,6 +37,7 @@ export async function saveUploadedFile(file, folder = "campusnotes") {
       fileUrl: result.secure_url,
       storage: "cloudinary",
       cloudinaryPublicId: result.public_id || "",
+      cloudinaryResourceType: result.resource_type || "",
     };
   }
 
@@ -50,6 +51,7 @@ export async function saveUploadedFile(file, folder = "campusnotes") {
     fileUrl: `/uploads/${storedFileName}`,
     storage: "local",
     cloudinaryPublicId: "",
+    cloudinaryResourceType: "",
   };
 }
 
@@ -60,11 +62,16 @@ export async function deleteStoredFile({
   storage,
   fileUrl,
   cloudinaryPublicId,
+  cloudinaryResourceType = "",
   mimeType = "",
 }) {
   try {
     if (storage === "cloudinary") {
-      await deleteFromCloudinary(cloudinaryPublicId, mimeType);
+      await deleteFromCloudinary(
+        cloudinaryPublicId,
+        cloudinaryResourceType,
+        mimeType
+      );
       return;
     }
 

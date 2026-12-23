@@ -151,7 +151,8 @@ Expected response when MongoDB is connected:
 
 ### Users & Profiles (JWT Required)
 - `GET /api/users/me` — Get current user's profile and post stats (`totalPosts`, `activePosts`, `archivedPosts`)
-- `PUT /api/users/me` — Update `name`, `course`, `year`, `bio` (max 160 chars), and optional `avatar` image (JPG/PNG/WEBP, max 2MB)
+- `PUT /api/users/me` — Update `name`, `course`, `year`, `bio` (max 160 chars), optional `avatar` image (JPG/PNG/WEBP, max 2MB), or `removeAvatar`
+- `DELETE /api/users/me/avatar` — Delete current user's profile avatar from storage
 - `PUT /api/users/me/password` — Change password (`currentPassword`, `newPassword` min 6 chars)
 - `GET /api/users/me/saved` — List current user's bookmarked active posts (excludes archived and hidden posts)
 - `GET /api/users/:id` — Get a student's public profile (no email/password) and active visible posts

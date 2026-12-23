@@ -53,6 +53,10 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    avatarResourceType: {
+      type: String,
+      default: "",
+    },
     role: {
       type: String,
       enum: ["student", "admin"],

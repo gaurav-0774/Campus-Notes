@@ -1,4 +1,5 @@
 import { v2 as cloudinary } from "cloudinary";
+import path from "path";
 
 function configureCloudinary() {
   cloudinary.config({
@@ -20,26 +21,26 @@ export function isCloudinaryConfigured() {
 }
 
 /**
- * Uploads an in-memory file buffer to Cloudinary and returns upload metadata.
+ * Uploads an in-memory file buffer to Cloudinary with resource_type "auto".
  */
 export function uploadToCloudinary(
   buffer,
   originalName,
-  mimeType,
+  _mimeType,
   folder = "campusnotes"
 ) {
   configureCloudinary();
 
-  const resourceType = mimeType === "application/pdf" ? "raw" : "image";
+  const safeName = path.basename(originalName || "upload");
 
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
         folder,
-        resource_type: resourceType,
+        resource_type: "auto",
         use_filename: true,
         unique_filename: true,
-        filename_override: originalName,
+        filename_override: safeName,
       },
       (error, result) => {
         if (error) {
@@ -54,11 +55,33 @@ export function uploadToCloudinary(
 }
 
 /**
- * Deletes an asset from Cloudinary by public_id.
+ * Deletes an asset from Cloudinary by public_id and stored resource_type.
  */
-export async function deleteFromCloudinary(publicId, mimeType = "") {
-  if (!publicId || !isCloudinaryConfigured()) return;
+export async function deleteFromCloudinary(
+  publicId,
+  resourceType = "",
+  mimeType = ""
+) {
+  if (!publicId || !isCloudinaryConfigured()) return { result: "skipped" };
   configureCloudinary();
-  const resourceType = mimeType === "application/pdf" ? "raw" : "image";
-  await cloudinary.uploader.destroy(publicId, { resource_type: resourceType });
+
+  const candidateTypes = resourceType
+    ? [resourceType]
+    : mimeType === "application/pdf"
+      ? ["image", "raw"]
+      : ["image", "raw"];
+
+  let lastResponse = null;
+  for (const type of [...new Set(candidateTypes)]) {
+    const response = await cloudinary.uploader.destroy(publicId, {
+      resource_type: type,
+      invalidate: true,
+    });
+    lastResponse = response;
+    if (response?.result === "ok") {
+      return response;
+    }
+  }
+
+  return lastResponse;
 }

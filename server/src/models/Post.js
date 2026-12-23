@@ -98,6 +98,10 @@ const postSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    cloudinaryResourceType: {
+      type: String,
+      default: "",
+    },
     uploader: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

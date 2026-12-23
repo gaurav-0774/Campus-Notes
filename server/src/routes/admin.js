@@ -29,6 +29,7 @@ async function deletePostAndRelated(post) {
     storage: post.storage,
     fileUrl: post.fileUrl,
     cloudinaryPublicId: post.cloudinaryPublicId,
+    cloudinaryResourceType: post.cloudinaryResourceType || "",
     mimeType: post.mimeType,
   };
 

@@ -81,6 +81,7 @@ export default function ProfilePage({
   const [bio, setBio] = useState(user?.bio || "");
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState("");
+  const [removeAvatar, setRemoveAvatar] = useState(false);
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileFormError, setProfileFormError] = useState("");
 
@@ -115,6 +116,7 @@ export default function ProfilePage({
     setYear(user?.year || "1st Year");
     setBio(user?.bio || "");
     setAvatarFile(null);
+    setRemoveAvatar(false);
     setProfileFormError("");
     setShowChangePassword(false);
     setShowEditProfile((prev) => !prev);
@@ -149,6 +151,7 @@ export default function ProfilePage({
       return;
     }
     setAvatarFile(picked);
+    setRemoveAvatar(false);
   }
 
   async function handleSaveProfile(event) {
@@ -180,12 +183,15 @@ export default function ProfilePage({
     formData.append("bio", trimmedBio);
     if (avatarFile) {
       formData.append("avatar", avatarFile);
+    } else if (removeAvatar) {
+      formData.append("removeAvatar", "true");
     }
 
     setProfileSaving(true);
     try {
       await onUpdateProfile(formData);
       setAvatarFile(null);
+      setRemoveAvatar(false);
       setShowEditProfile(false);
     } catch (err) {
       if (err?.name === "ApiUnreachableError") {
@@ -416,21 +422,43 @@ export default function ProfilePage({
                   className="avatar avatar-img avatar-lg"
                 />
               ) : (
-                <Avatar name={name || user?.name} src={user?.avatar} size="lg" />
+                <Avatar
+                  name={name || user?.name}
+                  src={removeAvatar ? "" : user?.avatar}
+                  size="lg"
+                />
               )}
               <div className="avatar-upload-controls">
-                <label className="btn btn-secondary btn-sm" htmlFor="avatar-file">
-                  Upload Photo
-                  <input
-                    id="avatar-file"
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={handleAvatarPick}
-                    className="sr-only"
-                  />
-                </label>
+                <div className="profile-action-row">
+                  <label className="btn btn-secondary btn-sm" htmlFor="avatar-file">
+                    Upload Photo
+                    <input
+                      id="avatar-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleAvatarPick}
+                      className="sr-only"
+                    />
+                  </label>
+                  {avatarFile || (user?.avatar && !removeAvatar) ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost-danger btn-sm"
+                      onClick={() => {
+                        setAvatarFile(null);
+                        setRemoveAvatar(true);
+                      }}
+                    >
+                      Remove Photo
+                    </button>
+                  ) : null}
+                </div>
                 <span className="muted">
-                  {avatarFile ? avatarFile.name : "JPG, PNG, WEBP (max 2MB)"}
+                  {avatarFile
+                    ? avatarFile.name
+                    : removeAvatar
+                      ? "Current photo will be removed on save"
+                      : "JPG, PNG, WEBP (max 2MB)"}
                 </span>
               </div>
             </div>
