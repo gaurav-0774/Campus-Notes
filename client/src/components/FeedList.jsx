@@ -46,6 +46,7 @@ export default function FeedList({
   onEditPost,
   onArchivePost,
   onDeletePost,
+  onReportPost,
   hasActiveFilters = false,
   onClearFilters,
   hasMore = false,
@@ -158,6 +159,7 @@ export default function FeedList({
           onEditPost={onEditPost}
           onArchivePost={onArchivePost}
           onDeletePost={onDeletePost}
+          onReportPost={onReportPost}
         />
       ))}
 

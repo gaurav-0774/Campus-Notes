@@ -9,7 +9,6 @@ const ALLOWED_AVATAR_TYPES = new Set([
   "image/jpg",
   "image/png",
   "image/webp",
-  "image/gif",
 ]);
 
 const YEAR_OPTIONS = [
@@ -68,6 +67,7 @@ export default function ProfilePage({
   onArchivePost,
   onDeletePost,
   onGoUpload,
+  onOpenAdmin,
   onLogout,
   onApiUnreachable,
 }) {
@@ -138,7 +138,7 @@ export default function ProfilePage({
     }
     if (!ALLOWED_AVATAR_TYPES.has(picked.type)) {
       setAvatarFile(null);
-      setProfileFormError("Avatar must be an image (JPG, PNG, WEBP, GIF).");
+      setProfileFormError("Avatar must be a JPG, PNG, or WEBP image.");
       event.target.value = "";
       return;
     }
@@ -288,6 +288,17 @@ export default function ProfilePage({
             </div>
 
             <div className="profile-action-row">
+              {user?.role === "admin" && onOpenAdmin ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={!isOnline}
+                  title={!isOnline ? "Unavailable while offline" : undefined}
+                  onClick={onOpenAdmin}
+                >
+                  Admin Panel
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
@@ -413,13 +424,13 @@ export default function ProfilePage({
                   <input
                     id="avatar-file"
                     type="file"
-                    accept="image/jpeg,image/png,image/webp,image/gif"
+                    accept="image/jpeg,image/png,image/webp"
                     onChange={handleAvatarPick}
                     className="sr-only"
                   />
                 </label>
                 <span className="muted">
-                  {avatarFile ? avatarFile.name : "JPG, PNG, WEBP, GIF (max 2MB)"}
+                  {avatarFile ? avatarFile.name : "JPG, PNG, WEBP (max 2MB)"}
                 </span>
               </div>
             </div>

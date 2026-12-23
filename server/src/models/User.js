@@ -53,6 +53,15 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: "",
     },
+    role: {
+      type: String,
+      enum: ["student", "admin"],
+      default: "student",
+    },
+    isBanned: {
+      type: Boolean,
+      default: false,
+    },
     savedPosts: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -74,6 +83,8 @@ userSchema.methods.toPublicJSON = function toPublicJSON() {
     year: this.year,
     bio: this.bio || "",
     avatar: this.avatar || "",
+    role: this.role || "student",
+    isBanned: Boolean(this.isBanned),
     createdAt: this.createdAt,
   };
 };

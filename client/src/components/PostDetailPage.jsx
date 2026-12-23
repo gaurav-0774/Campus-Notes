@@ -25,6 +25,8 @@ export default function PostDetailPage({
   onEditPost,
   onArchivePost,
   onDeletePost,
+  onReportPost,
+  onReportComment,
   onAddComment,
   onDeleteComment,
   onRequireLogin,
@@ -144,6 +146,7 @@ export default function PostDetailPage({
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}
+        onReportPost={onReportPost}
       />
 
       {offlineBlobUrl ? (
@@ -260,6 +263,17 @@ export default function PostDetailPage({
                       <span className="comment-time">
                         {formatRelativeTime(comment.createdAt)}
                       </span>
+                      {!isCommentAuthor && onReportComment ? (
+                        <button
+                          type="button"
+                          className="comment-report-btn"
+                          onClick={() => onReportComment(comment)}
+                          disabled={!isOnline}
+                          title={!isOnline ? "Unavailable while offline" : "Report comment"}
+                        >
+                          Report
+                        </button>
+                      ) : null}
                       {canDelete ? (
                         <button
                           type="button"

@@ -1,3 +1,7 @@
+export function asTrimmedString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 /**
  * Normalizes comma-separated or array tags into a deduplicated list.
  */
@@ -35,6 +39,20 @@ export function formatPublicProfile(userDoc) {
     year: userDoc.year,
     bio: userDoc.bio || "",
     avatar: userDoc.avatar || "",
+    createdAt: userDoc.createdAt,
+  };
+}
+
+export function formatAdminUser(userDoc, postCount = 0) {
+  return {
+    id: userDoc._id,
+    name: userDoc.name,
+    course: userDoc.course,
+    year: userDoc.year,
+    role: userDoc.role || "student",
+    isBanned: Boolean(userDoc.isBanned),
+    avatar: userDoc.avatar || "",
+    postCount,
     createdAt: userDoc.createdAt,
   };
 }
@@ -97,6 +115,8 @@ export function formatPost(postDoc, currentUser = null) {
     type: postDoc.type,
     tags,
     isArchived: Boolean(postDoc.isArchived),
+    isHidden: Boolean(postDoc.isHidden),
+    hiddenReason: postDoc.hiddenReason || "",
     likesCount,
     commentsCount: postDoc.commentsCount ?? 0,
     savesCount: postDoc.savesCount ?? 0,

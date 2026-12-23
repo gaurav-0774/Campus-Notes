@@ -5,7 +5,14 @@ import fs from "fs";
 import mongoose from "mongoose";
 import multer from "multer";
 import { connectDB } from "./config/db.js";
+import {
+  apiLimiter,
+  helmetMiddleware,
+  sanitizeInputs,
+} from "./middleware/security.js";
 import { Post } from "./models/Post.js";
+import { Report } from "./models/Report.js";
+import adminRoutes from "./routes/admin.js";
 import authRoutes from "./routes/auth.js";
 import commentRoutes from "./routes/comments.js";
 import postRoutes from "./routes/posts.js";
@@ -16,6 +23,8 @@ const app = express();
 const PORT = Number(process.env.PORT) || 5000;
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+app.use(helmetMiddleware);
 
 const allowedOrigins = Array.from(
   new Set(
@@ -43,7 +52,10 @@ app.use(
   })
 );
 
-app.use(express.json());
+app.use(express.json({ limit: "100kb" }));
+app.use(express.urlencoded({ extended: true, limit: "100kb" }));
+app.use(sanitizeInputs);
+
 app.use("/uploads", express.static(UPLOADS_DIR));
 
 app.get("/api/health", async (_req, res) => {
@@ -61,10 +73,12 @@ app.get("/api/health", async (_req, res) => {
   return res.status(503).json({ status: "error", db: "disconnected" });
 });
 
+app.use("/api", apiLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/posts", postRoutes);
 app.use("/api/comments", commentRoutes);
+app.use("/api/admin", adminRoutes);
 
 app.use("/api/*", (_req, res) => {
   res.status(404).json({ message: "API endpoint not found." });
@@ -83,6 +97,12 @@ app.use((err, req, res, _next) => {
     return res.status(400).json({ message: err.message });
   }
 
+  if (err.type === "entity.too.large") {
+    return res.status(413).json({
+      message: "Request payload too large.",
+    });
+  }
+
   console.error(err);
   const statusCode = err.status || 500;
   return res.status(statusCode).json({
@@ -93,9 +113,11 @@ app.use((err, req, res, _next) => {
 async function startServer() {
   const connected = await connectDB();
   if (connected) {
-    await Post.syncIndexes().catch((err) => {
-      console.error("Failed to sync Post indexes:", err.message);
-    });
+    await Promise.all([Post.syncIndexes(), Report.syncIndexes()]).catch(
+      (err) => {
+        console.error("Failed to sync indexes:", err.message);
+      }
+    );
   }
   app.listen(PORT, () => {
     console.log(`Server listening on http://localhost:${PORT}`);

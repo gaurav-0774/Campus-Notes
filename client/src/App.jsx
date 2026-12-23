@@ -17,6 +17,8 @@ import {
   getStoredToken,
   getStoredUser,
   loginUser,
+  reportComment,
+  reportPost,
   setStoredToken,
   setStoredUser,
   signupUser,
@@ -27,6 +29,7 @@ import {
   updatePost,
 } from "./api/api.js";
 import { checkApiHealth } from "./api/health.js";
+import AdminPage from "./components/AdminPage.jsx";
 import AuthForm from "./components/AuthForm.jsx";
 import Avatar from "./components/Avatar.jsx";
 import ConfirmModal from "./components/ConfirmModal.jsx";
@@ -38,6 +41,7 @@ import PostDetailPage from "./components/PostDetailPage.jsx";
 import ProfilePage from "./components/ProfilePage.jsx";
 import PublicProfilePage from "./components/PublicProfilePage.jsx";
 import PwaPrompts from "./components/PwaPrompts.jsx";
+import ReportModal from "./components/ReportModal.jsx";
 import SavedPage from "./components/SavedPage.jsx";
 import UploadForm from "./components/UploadForm.jsx";
 import {
@@ -60,6 +64,7 @@ import {
 
 function parseRoute(pathname) {
   if (pathname === "/profile") return { name: "profile" };
+  if (pathname === "/admin") return { name: "admin" };
   if (pathname === "/saved") return { name: "saved" };
   if (pathname === "/offline") return { name: "offline" };
   if (pathname === "/upload") return { name: "upload" };
@@ -218,6 +223,7 @@ export default function App() {
   // Modals & toast
   const [editingPost, setEditingPost] = useState(null);
   const [deletingPost, setDeletingPost] = useState(null);
+  const [reportTarget, setReportTarget] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -751,6 +757,9 @@ export default function App() {
           setAuthChecking(false);
           return;
         }
+        if (err?.status === 403 && /suspended/i.test(err?.message || "")) {
+          showToast(err.message, "error");
+        }
         setStoredToken("");
         setStoredUser(null);
         setUser(null);
@@ -1012,6 +1021,7 @@ export default function App() {
     setAuthPrompt("");
     const currentPath =
       route.name === "profile" ||
+      route.name === "admin" ||
       route.name === "saved" ||
       route.name === "upload" ||
       route.name === "public-profile" ||
@@ -1483,6 +1493,65 @@ export default function App() {
     }
   }
 
+  function handleOpenReportPost(post) {
+    if (!isOnline) return;
+    if (!user) {
+      openAuth(
+        "login",
+        "Please log in to report content.",
+        window.location.pathname
+      );
+      return;
+    }
+    setReportTarget({
+      type: "post",
+      id: post.id,
+      label: post.title,
+    });
+  }
+
+  function handleOpenReportComment(comment) {
+    if (!isOnline) return;
+    if (!user) {
+      openAuth(
+        "login",
+        "Please log in to report comments.",
+        window.location.pathname
+      );
+      return;
+    }
+    setReportTarget({
+      type: "comment",
+      id: comment.id,
+      label: comment.text?.slice(0, 80) || "Comment",
+    });
+  }
+
+  async function handleSubmitReport(target, payload) {
+    if (target.type === "comment") {
+      await reportComment(target.id, payload);
+      setReportTarget(null);
+      showToast("Comment reported. Thank you.");
+      return;
+    }
+
+    const res = await reportPost(target.id, payload);
+    setReportTarget(null);
+    if (res.autoHidden) {
+      setPosts((prev) => removePostFromList(prev, target.id));
+      setSavedPosts((prev) => removePostFromList(prev, target.id));
+      setPublicPosts((prev) => removePostFromList(prev, target.id));
+      setFeedTotal((prev) => Math.max(0, prev - 1));
+      await removePostFromCaches(target.id);
+      if (routeName === "post-detail" && detailPostId === target.id) {
+        navigate("/");
+      }
+      showToast("Report submitted. Post was auto-hidden for review.");
+    } else {
+      showToast("Report submitted. Thank you.");
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deletingPost) return;
     const post = deletingPost;
@@ -1575,6 +1644,7 @@ export default function App() {
     ((route.name === "upload" ||
       route.name === "saved" ||
       route.name === "profile" ||
+      route.name === "admin" ||
       route.name === "public-profile") &&
       !user);
 
@@ -1707,18 +1777,28 @@ export default function App() {
               authPrompt ||
               (route.name === "profile"
                 ? "Log in or sign up to view your profile."
-                : route.name === "saved"
-                  ? "Log in or sign up to view your saved posts."
-                  : route.name === "upload"
-                    ? "Log in or sign up to upload study materials."
-                    : route.name === "public-profile"
-                      ? "Log in to view this student's profile."
-                      : "")
+                : route.name === "admin"
+                  ? "Log in with an administrator account."
+                  : route.name === "saved"
+                    ? "Log in or sign up to view your saved posts."
+                    : route.name === "upload"
+                      ? "Log in or sign up to upload study materials."
+                      : route.name === "public-profile"
+                        ? "Log in to view this student's profile."
+                        : "")
             }
             onAuthSuccess={handleAuthSuccess}
             onApiUnreachable={markApiUnreachable}
             signupFn={signupUser}
             loginFn={loginUser}
+          />
+        ) : route.name === "admin" && user ? (
+          <AdminPage
+            currentUser={user}
+            onBack={() => navigate("/")}
+            onToast={showToast}
+            onApiUnreachable={markApiUnreachable}
+            onOpenPost={handleOpenPostDetail}
           />
         ) : route.name === "offline" ? (
           <OfflinePage
@@ -1761,6 +1841,7 @@ export default function App() {
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
+            onReportPost={handleOpenReportPost}
             onBackToFeed={() => navigate("/")}
           />
         ) : route.name === "profile" && user ? (
@@ -1797,6 +1878,7 @@ export default function App() {
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
             onGoUpload={handleOpenUpload}
+            onOpenAdmin={() => navigate("/admin")}
             onLogout={handleLogout}
             onApiUnreachable={markApiUnreachable}
           />
@@ -1822,6 +1904,7 @@ export default function App() {
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
+            onReportPost={handleOpenReportPost}
           />
         ) : route.name === "post-detail" ? (
           <PostDetailPage
@@ -1845,6 +1928,8 @@ export default function App() {
             onEditPost={(post) => setEditingPost(post)}
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
+            onReportPost={handleOpenReportPost}
+            onReportComment={handleOpenReportComment}
             onAddComment={handleAddComment}
             onDeleteComment={handleDeleteComment}
             onRequireLogin={() =>
@@ -1927,6 +2012,7 @@ export default function App() {
               onEditPost={(post) => setEditingPost(post)}
               onArchivePost={handleToggleArchive}
               onDeletePost={(post) => setDeletingPost(post)}
+              onReportPost={handleOpenReportPost}
               hasActiveFilters={hasActiveFilters}
               onClearFilters={handleClearAllFilters}
               hasMore={feedHasMore}
@@ -2010,6 +2096,12 @@ export default function App() {
         post={editingPost}
         onSave={handleEditPostSave}
         onCancel={() => setEditingPost(null)}
+      />
+
+      <ReportModal
+        target={reportTarget}
+        onSubmit={handleSubmitReport}
+        onCancel={() => setReportTarget(null)}
       />
 
       <ConfirmModal

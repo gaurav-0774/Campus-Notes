@@ -30,6 +30,7 @@ export default function PublicProfilePage({
   onEditPost,
   onArchivePost,
   onDeletePost,
+  onReportPost,
 }) {
   if (loading) {
     return (
@@ -117,6 +118,7 @@ export default function PublicProfilePage({
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}
+        onReportPost={onReportPost}
         emptyTitle="No posts yet"
         emptyDescription={`${profileUser.name} has no active posts right now.`}
         showEmptyCta={false}

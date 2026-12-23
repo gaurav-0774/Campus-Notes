@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken";
 import { User } from "../models/User.js";
 
 /**
- * Verifies the JWT Bearer token and attaches the current user to req.user.
+ * Verifies the JWT Bearer token, attaches req.user, and rejects banned accounts.
  */
 export async function requireAuth(req, res, next) {
   try {
@@ -36,6 +36,12 @@ export async function requireAuth(req, res, next) {
         .json({ message: "Session is no longer valid. Please log in again." });
     }
 
+    if (user.isBanned) {
+      return res.status(403).json({
+        message: "Your account has been suspended",
+      });
+    }
+
     req.user = user;
     return next();
   } catch (error) {
@@ -52,7 +58,19 @@ export async function requireAuth(req, res, next) {
 }
 
 /**
- * Attaches req.user when a valid JWT is provided; continues unauthenticated otherwise.
+ * Allows only authenticated admin accounts; returns 403 otherwise.
+ */
+export function requireAdmin(req, res, next) {
+  if (!req.user || req.user.role !== "admin") {
+    return res.status(403).json({
+      message: "Admin access required.",
+    });
+  }
+  return next();
+}
+
+/**
+ * Attaches req.user when a valid non-banned JWT is provided; continues unauthenticated otherwise.
  */
 export async function optionalAuth(req, _res, next) {
   try {
@@ -69,7 +87,7 @@ export async function optionalAuth(req, _res, next) {
 
     const decoded = jwt.verify(token, secret);
     const user = await User.findById(decoded.userId).select("-password");
-    if (user) {
+    if (user && !user.isBanned) {
       req.user = user;
     }
     return next();

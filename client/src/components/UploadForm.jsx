@@ -7,7 +7,6 @@ const ALLOWED_TYPES = new Set([
   "image/jpg",
   "image/png",
   "image/webp",
-  "image/gif",
 ]);
 
 const YEAR_OPTIONS = [
@@ -64,7 +63,7 @@ export default function UploadForm({
 
     if (!ALLOWED_TYPES.has(picked.type)) {
       setFile(null);
-      setError("Only PDF and image files (JPG, PNG, WEBP, GIF) are allowed.");
+      setError("Only PDF, JPG, PNG, and WEBP files are allowed.");
       event.target.value = "";
       return;
     }
@@ -275,13 +274,13 @@ export default function UploadForm({
         </div>
 
         <div className="field">
-          <label htmlFor="post-file">Attachment (PDF or Image, max 10MB)</label>
+          <label htmlFor="post-file">Attachment (PDF, JPG, PNG, or WEBP, max 10MB)</label>
           <label className="upload-dropzone" htmlFor="post-file">
             <input
               id="post-file"
               name="file"
               type="file"
-              accept=".pdf,image/jpeg,image/png,image/webp,image/gif"
+              accept=".pdf,image/jpeg,image/png,image/webp"
               onChange={handleFileChange}
               className="sr-only"
             />
@@ -308,7 +307,7 @@ export default function UploadForm({
                   +
                 </span>
                 <strong>Tap to choose a PDF or image</strong>
-                <span className="muted">PDF, JPG, PNG, WEBP, GIF up to 10MB</span>
+                <span className="muted">PDF, JPG, PNG, WEBP up to 10MB</span>
               </div>
             )}
           </label>

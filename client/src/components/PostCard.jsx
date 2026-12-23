@@ -25,6 +25,7 @@ export default function PostCard({
   onEditPost,
   onArchivePost,
   onDeletePost,
+  onReportPost,
   showOwnerMenu = true,
 }) {
   const [imageFailed, setImageFailed] = useState(false);
@@ -68,6 +69,9 @@ export default function PostCard({
         String(currentUser.id) === String(uploaderId)
     );
 
+  const canReport = Boolean(!isOwner && !post.isArchived && onReportPost);
+  const showThreeDotMenu = isOwner || canReport;
+
   const tags =
     Array.isArray(post.tags) && post.tags.length > 0
       ? post.tags
@@ -108,6 +112,10 @@ export default function PostCard({
         </button>
 
         <div className="post-header-right">
+          {post.isHidden ? (
+            <span className="outbox-badge failed">Hidden</span>
+          ) : null}
+
           <span
             className={`type-badge ${
               isQuestionPaper ? "badge-paper" : "badge-notes"
@@ -116,7 +124,7 @@ export default function PostCard({
             {post.type}
           </span>
 
-          {isOwner ? (
+          {showThreeDotMenu ? (
             <div className="menu-wrapper" ref={menuRef}>
               <button
                 type="button"
@@ -137,39 +145,55 @@ export default function PostCard({
 
               {menuOpen && isOnline ? (
                 <div className="post-menu-dropdown" role="menu">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="post-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onEditPost?.(post);
-                    }}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="post-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onArchivePost?.(post);
-                    }}
-                  >
-                    {post.isArchived ? "Unarchive" : "Archive"}
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="post-menu-item danger"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onDeletePost?.(post);
-                    }}
-                  >
-                    Delete
-                  </button>
+                  {isOwner ? (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="post-menu-item"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onEditPost?.(post);
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="post-menu-item"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onArchivePost?.(post);
+                        }}
+                      >
+                        {post.isArchived ? "Unarchive" : "Archive"}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="post-menu-item danger"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onDeletePost?.(post);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="post-menu-item danger"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onReportPost?.(post);
+                      }}
+                    >
+                      Report
+                    </button>
+                  )}
                 </div>
               ) : null}
             </div>

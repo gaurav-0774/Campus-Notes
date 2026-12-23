@@ -3,11 +3,13 @@ import fs from "fs/promises";
 import mongoose from "mongoose";
 import path from "path";
 import { optionalAuth, requireAuth } from "../middleware/auth.js";
-import { uploadMiddleware } from "../middleware/upload.js";
+import { uploadLimiter } from "../middleware/security.js";
+import { uploadMiddleware, verifyPostFileMime } from "../middleware/upload.js";
 import { Comment } from "../models/Comment.js";
 import { Post, POST_TYPES } from "../models/Post.js";
+import { Report, REPORT_REASONS } from "../models/Report.js";
 import { User } from "../models/User.js";
-import { formatComment, formatPost, normalizeTags } from "../utils/formatters.js";
+import { asTrimmedString, formatComment, formatPost, normalizeTags } from "../utils/formatters.js";
 import {
   deleteStoredFile,
   saveUploadedFile,
@@ -16,6 +18,12 @@ import {
 
 const router = express.Router();
 const PAGE_SIZE = 10;
+const AUTO_HIDE_REPORT_THRESHOLD = 5;
+
+const VISIBLE_POST_FILTER = {
+  isArchived: { $ne: true },
+  isHidden: { $ne: true },
+};
 
 function ensureDbReady(res) {
   if (mongoose.connection.readyState !== 1) {
@@ -69,7 +77,7 @@ router.get("/", optionalAuth, async (req, res, next) => {
       });
     }
 
-    const filter = { isArchived: { $ne: true } };
+    const filter = { ...VISIBLE_POST_FILTER };
 
     if (course) {
       filter.course = new RegExp(`^${escapeRegex(course)}$`, "i");
@@ -110,9 +118,9 @@ router.get("/", optionalAuth, async (req, res, next) => {
         .populate("uploader", "name course year avatar")
         .lean(),
       Post.countDocuments(filter),
-      Post.distinct("course", { isArchived: { $ne: true } }),
-      Post.distinct("subject", { isArchived: { $ne: true } }),
-      Post.distinct("year", { isArchived: { $ne: true } }),
+      Post.distinct("course", VISIBLE_POST_FILTER),
+      Post.distinct("subject", VISIBLE_POST_FILTER),
+      Post.distinct("year", VISIBLE_POST_FILTER),
     ]);
 
     const cleanSort = (arr) =>
@@ -168,17 +176,19 @@ router.get("/mine", requireAuth, async (req, res, next) => {
 
 router.post(
   "/",
+  uploadLimiter,
   requireAuth,
   uploadMiddleware.single("file"),
+  verifyPostFileMime,
   async (req, res, next) => {
     try {
       if (!ensureDbReady(res)) return;
 
-      const title = req.body.title?.trim();
-      const subject = req.body.subject?.trim();
-      const course = req.body.course?.trim();
-      const year = req.body.year?.trim();
-      const type = req.body.type?.trim();
+      const title = asTrimmedString(req.body.title);
+      const subject = asTrimmedString(req.body.subject);
+      const course = asTrimmedString(req.body.course);
+      const year = asTrimmedString(req.body.year);
+      const type = asTrimmedString(req.body.type);
 
       if (!title || !subject || !course || !year || !type) {
         return res.status(400).json({
@@ -194,7 +204,7 @@ router.post(
 
       if (!req.file) {
         return res.status(400).json({
-          message: "Please attach a PDF or image file (max 10MB).",
+          message: "Please attach a PDF, JPG, PNG, or WEBP file (max 10MB).",
         });
       }
 
@@ -214,6 +224,7 @@ router.post(
         type,
         tags,
         isArchived: false,
+        isHidden: false,
         fileUrl: stored.fileUrl,
         fileName: req.file.originalname,
         mimeType: req.file.mimetype,
@@ -259,9 +270,12 @@ router.get("/:id", optionalAuth, async (req, res, next) => {
     }
 
     const isOwner = Boolean(
-      req.user && post.uploader?._id && String(post.uploader._id) === String(req.user._id)
+      req.user &&
+        post.uploader?._id &&
+        String(post.uploader._id) === String(req.user._id)
     );
-    if (post.isArchived && !isOwner) {
+    const isAdmin = req.user?.role === "admin";
+    if ((post.isArchived || post.isHidden) && !isOwner && !isAdmin) {
       return res.status(404).json({ message: "Post not found." });
     }
 
@@ -280,9 +294,9 @@ router.put("/:id", requireAuth, async (req, res, next) => {
     const post = await findOwnedPost(req, res, "edit");
     if (!post) return;
 
-    const title = req.body.title?.trim();
-    const subject = req.body.subject?.trim();
-    const type = req.body.type?.trim();
+    const title = asTrimmedString(req.body.title);
+    const subject = asTrimmedString(req.body.subject);
+    const type = asTrimmedString(req.body.type);
 
     if (!title || !subject || !type) {
       return res.status(400).json({
@@ -377,6 +391,7 @@ router.delete("/:id", requireAuth, async (req, res, next) => {
     await Promise.all([
       post.deleteOne(),
       Comment.deleteMany({ post: post._id }),
+      Report.deleteMany({ post: post._id }),
       User.updateMany(
         { savedPosts: post._id },
         { $pull: { savedPosts: post._id } }
@@ -402,9 +417,9 @@ router.post("/:id/like", requireAuth, async (req, res, next) => {
     }
 
     const existing = await Post.findById(req.params.id).select(
-      "isArchived likes"
+      "isArchived isHidden likes"
     );
-    if (!existing || existing.isArchived) {
+    if (!existing || existing.isArchived || existing.isHidden) {
       return res.status(404).json({ message: "Post not found." });
     }
 
@@ -445,7 +460,7 @@ router.post("/:id/save", requireAuth, async (req, res, next) => {
     }
 
     const post = await Post.findById(req.params.id);
-    if (!post || post.isArchived) {
+    if (!post || post.isArchived || post.isHidden) {
       return res.status(404).json({ message: "Post not found." });
     }
 
@@ -476,6 +491,86 @@ router.post("/:id/save", requireAuth, async (req, res, next) => {
   }
 });
 
+router.post("/:id/report", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid post ID." });
+    }
+
+    const post = await Post.findById(req.params.id);
+    if (!post || post.isArchived) {
+      return res.status(404).json({ message: "Post not found." });
+    }
+
+    if (post.uploader.equals(req.user._id)) {
+      return res
+        .status(400)
+        .json({ message: "You cannot report your own post." });
+    }
+
+    const reason = String(req.body.reason || "").trim();
+    const note = String(req.body.note || "").trim();
+
+    if (!REPORT_REASONS.includes(reason)) {
+      return res.status(400).json({
+        message: "Please select a valid report reason.",
+      });
+    }
+
+    if (note.length > 200) {
+      return res
+        .status(400)
+        .json({ message: "Report note cannot exceed 200 characters." });
+    }
+
+    const existing = await Report.findOne({
+      targetType: "post",
+      post: post._id,
+      reporter: req.user._id,
+    });
+    if (existing) {
+      return res.status(409).json({
+        message: "You already reported this",
+      });
+    }
+
+    const created = await Report.create({
+      targetType: "post",
+      post: post._id,
+      reporter: req.user._id,
+      reason,
+      note,
+      status: "pending",
+    });
+
+    const pendingReports = await Report.countDocuments({
+      targetType: "post",
+      post: post._id,
+      status: "pending",
+    });
+
+    if (pendingReports >= AUTO_HIDE_REPORT_THRESHOLD && !post.isHidden) {
+      post.isHidden = true;
+      post.hiddenReason = "Auto-hidden after receiving 5 pending reports";
+      await post.save();
+    }
+
+    return res.status(201).json({
+      message: "Report submitted. Thank you for keeping CampusNotes safe.",
+      reportId: created._id,
+      autoHidden: Boolean(post.isHidden),
+      pendingReports,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ message: "You already reported this" });
+    }
+    return next(error);
+  }
+});
+
 router.get("/:id/comments", optionalAuth, async (req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
@@ -485,7 +580,7 @@ router.get("/:id/comments", optionalAuth, async (req, res, next) => {
     }
 
     const post = await Post.findById(req.params.id)
-      .select("isArchived uploader")
+      .select("isArchived isHidden uploader")
       .lean();
     if (!post) {
       return res.status(404).json({ message: "Post not found." });
@@ -494,7 +589,8 @@ router.get("/:id/comments", optionalAuth, async (req, res, next) => {
     const isOwner = Boolean(
       req.user && String(post.uploader) === String(req.user._id)
     );
-    if (post.isArchived && !isOwner) {
+    const isAdmin = req.user?.role === "admin";
+    if ((post.isArchived || post.isHidden) && !isOwner && !isAdmin) {
       return res.status(404).json({ message: "Post not found." });
     }
 
@@ -520,7 +616,7 @@ router.post("/:id/comments", requireAuth, async (req, res, next) => {
     }
 
     const post = await Post.findById(req.params.id);
-    if (!post || post.isArchived) {
+    if (!post || post.isArchived || post.isHidden) {
       return res.status(404).json({ message: "Post not found." });
     }
 

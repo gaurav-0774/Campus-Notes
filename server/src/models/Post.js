@@ -44,6 +44,14 @@ const postSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    isHidden: {
+      type: Boolean,
+      default: false,
+    },
+    hiddenReason: {
+      type: String,
+      default: "",
+    },
     likes: [
       {
         type: mongoose.Schema.Types.ObjectId,
@@ -103,7 +111,8 @@ const postSchema = new mongoose.Schema(
 
 postSchema.index({ createdAt: -1 });
 postSchema.index({ uploader: 1, isArchived: 1, createdAt: -1 });
-postSchema.index({ isArchived: 1, likesCount: -1, createdAt: -1 });
+postSchema.index({ isArchived: 1, isHidden: 1, createdAt: -1 });
+postSchema.index({ isArchived: 1, isHidden: 1, likesCount: -1, createdAt: -1 });
 postSchema.index(
   { title: "text", subject: "text", tags: "text" },
   { name: "post_text_search" }

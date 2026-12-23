@@ -19,6 +19,7 @@ export default function SavedPage({
   onEditPost,
   onArchivePost,
   onDeletePost,
+  onReportPost,
   onBackToFeed,
 }) {
   return (
@@ -58,6 +59,7 @@ export default function SavedPage({
         onEditPost={onEditPost}
         onArchivePost={onArchivePost}
         onDeletePost={onDeletePost}
+        onReportPost={onReportPost}
         emptyTitle="No saved posts yet"
         emptyDescription="Tap the bookmark icon on any post in the feed to save it here."
         showEmptyCta={false}

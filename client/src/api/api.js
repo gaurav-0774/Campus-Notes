@@ -190,6 +190,13 @@ export function toggleSavePost(postId) {
   });
 }
 
+export function reportPost(postId, payload) {
+  return request(`/posts/${encodeURIComponent(postId)}/report`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchPostComments(postId) {
   return request(`/posts/${encodeURIComponent(postId)}/comments`);
 }
@@ -201,9 +208,73 @@ export function addPostComment(postId, text) {
   });
 }
 
+export function reportComment(commentId, payload) {
+  return request(`/comments/${encodeURIComponent(commentId)}/report`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteComment(commentId) {
   return request(`/comments/${encodeURIComponent(commentId)}`, {
     method: "DELETE",
+  });
+}
+
+// ---------- Admin Endpoints ----------
+
+export function fetchAdminStats() {
+  return request("/admin/stats");
+}
+
+export function fetchAdminReports() {
+  return request("/admin/reports");
+}
+
+export function actOnAdminReport(reportId, action) {
+  return request(`/admin/reports/${encodeURIComponent(reportId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action }),
+  });
+}
+
+export function fetchAdminPosts(search = "") {
+  const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+  return request(`/admin/posts${qs}`);
+}
+
+export function toggleHideAdminPost(postId) {
+  return request(`/admin/posts/${encodeURIComponent(postId)}/hide`, {
+    method: "PATCH",
+  });
+}
+
+export function deleteAdminPost(postId) {
+  return request(`/admin/posts/${encodeURIComponent(postId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function deleteAdminComment(commentId) {
+  return request(`/admin/comments/${encodeURIComponent(commentId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchAdminUsers(search = "") {
+  const qs = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
+  return request(`/admin/users${qs}`);
+}
+
+export function toggleBanAdminUser(userId) {
+  return request(`/admin/users/${encodeURIComponent(userId)}/ban`, {
+    method: "PATCH",
+  });
+}
+
+export function toggleRoleAdminUser(userId) {
+  return request(`/admin/users/${encodeURIComponent(userId)}/role`, {
+    method: "PATCH",
   });
 }
 

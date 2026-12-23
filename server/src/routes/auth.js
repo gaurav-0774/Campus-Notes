@@ -1,9 +1,11 @@
-import express from "express";
 import bcrypt from "bcryptjs";
+import express from "express";
 import jwt from "jsonwebtoken";
 import mongoose from "mongoose";
-import { User } from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
+import { authLimiter } from "../middleware/security.js";
+import { User } from "../models/User.js";
+import { asTrimmedString } from "../utils/formatters.js";
 
 const router = express.Router();
 
@@ -25,15 +27,15 @@ function ensureDbReady(res) {
   return true;
 }
 
-router.post("/signup", async (req, res, next) => {
+router.post("/signup", authLimiter, async (req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
 
-    const name = req.body.name?.trim();
-    const email = req.body.email?.trim().toLowerCase();
-    const password = req.body.password;
-    const course = req.body.course?.trim();
-    const year = req.body.year?.trim();
+    const name = asTrimmedString(req.body.name);
+    const email = asTrimmedString(req.body.email).toLowerCase();
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+    const course = asTrimmedString(req.body.course);
+    const year = asTrimmedString(req.body.year);
 
     if (!name || !email || !password || !course || !year) {
       return res.status(400).json({
@@ -41,7 +43,7 @@ router.post("/signup", async (req, res, next) => {
       });
     }
 
-    if (password.length < 6) {
+    if (String(password).length < 6) {
       return res
         .status(400)
         .json({ message: "Password must be at least 6 characters long." });
@@ -54,7 +56,7 @@ router.post("/signup", async (req, res, next) => {
         .json({ message: "An account with this email already exists." });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    const hashedPassword = await bcrypt.hash(String(password), 10);
     const user = await User.create({
       name,
       email,
@@ -84,12 +86,12 @@ router.post("/signup", async (req, res, next) => {
   }
 });
 
-router.post("/login", async (req, res, next) => {
+router.post("/login", authLimiter, async (req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
 
-    const email = req.body.email?.trim().toLowerCase();
-    const password = req.body.password;
+    const email = asTrimmedString(req.body.email).toLowerCase();
+    const password = typeof req.body.password === "string" ? req.body.password : "";
 
     if (!email || !password) {
       return res
@@ -102,9 +104,15 @@ router.post("/login", async (req, res, next) => {
       return res.status(401).json({ message: "Invalid email or password." });
     }
 
-    const passwordMatches = await bcrypt.compare(password, user.password);
+    const passwordMatches = await bcrypt.compare(String(password), user.password);
     if (!passwordMatches) {
       return res.status(401).json({ message: "Invalid email or password." });
+    }
+
+    if (user.isBanned) {
+      return res.status(403).json({
+        message: "Your account has been suspended",
+      });
     }
 
     const token = signToken(user._id);

@@ -2,10 +2,13 @@ import bcrypt from "bcryptjs";
 import express from "express";
 import mongoose from "mongoose";
 import { requireAuth } from "../middleware/auth.js";
-import { avatarUploadMiddleware } from "../middleware/upload.js";
+import {
+  avatarUploadMiddleware,
+  verifyAvatarFileMime,
+} from "../middleware/upload.js";
 import { Post } from "../models/Post.js";
 import { User } from "../models/User.js";
-import { formatPost, formatPublicProfile } from "../utils/formatters.js";
+import { asTrimmedString, formatPost, formatPublicProfile } from "../utils/formatters.js";
 import { deleteStoredFile, saveUploadedFile } from "../utils/storage.js";
 
 const router = express.Router();
@@ -57,6 +60,7 @@ router.get("/me/saved", requireAuth, async (req, res, next) => {
     const posts = await Post.find({
       _id: { $in: savedIds },
       isArchived: { $ne: true },
+      isHidden: { $ne: true },
     })
       .sort({ createdAt: -1 })
       .populate("uploader", "name course year avatar")
@@ -74,15 +78,16 @@ router.put(
   "/me",
   requireAuth,
   avatarUploadMiddleware.single("avatar"),
+  verifyAvatarFileMime,
   async (req, res, next) => {
     try {
       if (!ensureDbReady(res)) return;
 
-      const name = req.body.name?.trim();
-      const course = req.body.course?.trim();
-      const year = req.body.year?.trim();
+      const name = asTrimmedString(req.body.name);
+      const course = asTrimmedString(req.body.course);
+      const year = asTrimmedString(req.body.year);
       const bio =
-        req.body.bio !== undefined ? String(req.body.bio).trim() : undefined;
+        req.body.bio !== undefined ? asTrimmedString(req.body.bio) : undefined;
 
       if (!name || name.length < 2) {
         return res
@@ -179,7 +184,7 @@ router.put("/me/password", requireAuth, async (req, res, next) => {
       return res.status(404).json({ message: "User not found." });
     }
 
-    const matches = await bcrypt.compare(currentPassword, user.password);
+    const matches = await bcrypt.compare(String(currentPassword), user.password);
     if (!matches) {
       return res.status(400).json({
         message: "Current password is incorrect.",
@@ -216,6 +221,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
     const posts = await Post.find({
       uploader: user._id,
       isArchived: { $ne: true },
+      isHidden: { $ne: true },
     })
       .sort({ createdAt: -1 })
       .populate("uploader", "name course year avatar")
