@@ -1,0 +1,285 @@
+import { useEffect, useState } from "react";
+
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const ALLOWED_TYPES = new Set([
+  "application/pdf",
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+const YEAR_OPTIONS = [
+  "1st Year",
+  "2nd Year",
+  "3rd Year",
+  "4th Year",
+  "Postgrad",
+];
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export default function UploadForm({
+  user,
+  onUploaded,
+  onCancel,
+  onApiUnreachable,
+  createPostFn,
+}) {
+  const [title, setTitle] = useState("");
+  const [subject, setSubject] = useState("");
+  const [course, setCourse] = useState(user?.course || "");
+  const [year, setYear] = useState(user?.year || "1st Year");
+  const [type, setType] = useState("Notes");
+  const [tags, setTags] = useState("");
+  const [file, setFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!file || !file.type.startsWith("image/")) {
+      setPreviewUrl("");
+      return undefined;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+
+  function handleFileChange(event) {
+    setError("");
+    const picked = event.target.files?.[0];
+    if (!picked) {
+      setFile(null);
+      return;
+    }
+
+    if (!ALLOWED_TYPES.has(picked.type)) {
+      setFile(null);
+      setError("Only PDF and image files (JPG, PNG, WEBP, GIF) are allowed.");
+      event.target.value = "";
+      return;
+    }
+
+    if (picked.size > MAX_FILE_SIZE) {
+      setFile(null);
+      setError("File exceeds the 10MB limit. Please choose a smaller file.");
+      event.target.value = "";
+      return;
+    }
+
+    setFile(picked);
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+
+    if (!title.trim() || !subject.trim() || !course.trim() || !year.trim()) {
+      setError("Please fill in title, subject, course, and year.");
+      return;
+    }
+
+    if (!file) {
+      setError("Please choose a PDF or image file (max 10MB).");
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append("title", title.trim());
+    formData.append("subject", subject.trim());
+    formData.append("course", course.trim());
+    formData.append("year", year.trim());
+    formData.append("type", type);
+    if (tags.trim()) {
+      formData.append("tags", tags.trim());
+    }
+    formData.append("file", file);
+
+    setSubmitting(true);
+    try {
+      const data = await createPostFn(formData);
+      onUploaded(data.post);
+    } catch (err) {
+      if (err?.name === "ApiUnreachableError") {
+        onApiUnreachable(err.message);
+      } else {
+        setError(err?.message || "Upload failed. Please try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <section className="card" aria-label="Upload material">
+      <div className="section-head">
+        <div>
+          <h1 className="auth-title">Share Study Material</h1>
+          <p className="muted">
+            Post notes or question papers (PDF or image, max 10MB).
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={onCancel}
+          disabled={submitting}
+        >
+          Back
+        </button>
+      </div>
+
+      {error ? (
+        <div className="status-banner error compact" role="alert">
+          <p className="status-text">{error}</p>
+        </div>
+      ) : null}
+
+      <form className="form" onSubmit={handleSubmit} noValidate>
+        <div className="field">
+          <label>Material Type</label>
+          <div className="segmented" role="radiogroup" aria-label="Post type">
+            {["Notes", "Question Paper"].map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`segmented-btn ${type === option ? "active" : ""}`}
+                onClick={() => setType(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="post-title">Title</label>
+          <input
+            id="post-title"
+            name="title"
+            type="text"
+            placeholder="e.g. Unit 3 Normalization & B-Trees"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={140}
+            required
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="post-subject">Subject</label>
+          <input
+            id="post-subject"
+            name="subject"
+            type="text"
+            placeholder="e.g. DBMS"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            maxLength={80}
+            required
+          />
+        </div>
+
+        <div className="field-row">
+          <div className="field">
+            <label htmlFor="post-course">Course</label>
+            <input
+              id="post-course"
+              name="course"
+              type="text"
+              placeholder="e.g. B.Tech CSE"
+              value={course}
+              onChange={(e) => setCourse(e.target.value)}
+              maxLength={80}
+              required
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="post-year">Year</label>
+            <select
+              id="post-year"
+              name="year"
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              required
+            >
+              {YEAR_OPTIONS.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="post-tags">Tags (optional, comma-separated)</label>
+          <input
+            id="post-tags"
+            name="tags"
+            type="text"
+            placeholder="Defaults to type, subject, course, year"
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="post-file">Attachment (PDF or Image, max 10MB)</label>
+          <label className="upload-dropzone" htmlFor="post-file">
+            <input
+              id="post-file"
+              name="file"
+              type="file"
+              accept=".pdf,image/jpeg,image/png,image/webp,image/gif"
+              onChange={handleFileChange}
+              className="sr-only"
+            />
+            {file ? (
+              <div className="upload-selected">
+                {previewUrl ? (
+                  <img
+                    src={previewUrl}
+                    alt="Selected preview"
+                    className="upload-thumb"
+                  />
+                ) : (
+                  <div className="pdf-pill-icon">PDF</div>
+                )}
+                <div className="upload-file-meta">
+                  <strong>{file.name}</strong>
+                  <span className="muted">{formatBytes(file.size)}</span>
+                </div>
+                <span className="change-link">Change file</span>
+              </div>
+            ) : (
+              <div className="upload-placeholder">
+                <span className="upload-icon-circle" aria-hidden="true">
+                  +
+                </span>
+                <strong>Tap to choose a PDF or image</strong>
+                <span className="muted">PDF, JPG, PNG, WEBP, GIF up to 10MB</span>
+              </div>
+            )}
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          className="btn btn-primary btn-full"
+          disabled={submitting}
+        >
+          {submitting ? "Uploading..." : `Publish ${type}`}
+        </button>
+      </form>
+    </section>
+  );
+}
