@@ -431,6 +431,28 @@ a {
   margin-bottom: 14px;
 }
 
+.waking-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--info-bg);
+  border: 1px solid var(--info-border);
+  color: var(--info-text);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 0.9rem;
+  font-weight: 500;
+  margin-bottom: 14px;
+}
+
+.waking-spinner {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border-width: 2.5px;
+  flex-shrink: 0;
+}
+
 .status-title {
   margin: 0 0 6px;
   font-size: 1rem;

@@ -22,13 +22,14 @@ import {
   setStoredToken,
   setStoredUser,
   signupUser,
+  subscribeServerWaking,
   toggleArchivePost,
   toggleLikePost,
   toggleSavePost,
   updateMyProfile,
   updatePost,
 } from "./api/api.js";
-import { checkApiHealth } from "./api/health.js";
+import { warmBackend } from "./api/health.js";
 import AdminPage from "./components/AdminPage.jsx";
 import AuthForm from "./components/AuthForm.jsx";
 import Avatar from "./components/Avatar.jsx";
@@ -159,11 +160,12 @@ export default function App() {
   );
 
   const [apiStatus, setApiStatus] = useState({
-    checking: true,
+    checking: false,
     reachable: true,
-    healthy: false,
+    healthy: true,
     message: "",
   });
+  const [isServerWaking, setIsServerWaking] = useState(false);
 
   const [route, setRoute] = useState(() => parseRoute(window.location.pathname));
   const [pendingPath, setPendingPath] = useState("");
@@ -256,6 +258,7 @@ export default function App() {
   const publicReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
   const syncingOutboxRef = useRef(false);
+  const hasWarmedRef = useRef(false);
 
   const userId = user?.id || "";
   const routeName = route.name;
@@ -269,6 +272,10 @@ export default function App() {
 
   const showToast = useCallback((message, type = "success") => {
     setToast({ message, type });
+  }, []);
+
+  useEffect(() => {
+    return subscribeServerWaking(setIsServerWaking);
   }, []);
 
   useEffect(() => {
@@ -785,9 +792,16 @@ export default function App() {
           } catch (err) {
             failedCount += 1;
             logDevError("Sync outbox item", err);
+            const isTransient =
+              err?.name === "ApiUnreachableError" ||
+              err?.status === 502 ||
+              err?.status === 503 ||
+              err?.status === 504;
             await updateOutboxItem(item.id, {
-              status: "failed",
-              errorMessage: getFriendlyError(err),
+              status: isTransient ? "pending" : "failed",
+              errorMessage: isTransient
+                ? "Waiting to retry automatically when the server responds."
+                : getFriendlyError(err),
             });
           }
         }
@@ -828,23 +842,16 @@ export default function App() {
       return;
     }
 
-    setApiStatus((prev) => ({ ...prev, checking: true }));
-    const health = await checkApiHealth();
-
     setApiStatus({
       checking: false,
-      reachable: health.reachable,
-      healthy: health.healthy,
-      message: health.message,
+      reachable: true,
+      healthy: true,
+      message: "",
     });
 
-    if (!health.reachable || !health.healthy) {
-      if (token) {
-        setUser(getStoredUser());
-      }
-      setAuthChecking(false);
-      setPostsLoading(false);
-      return;
+    if (!hasWarmedRef.current) {
+      hasWarmedRef.current = true;
+      warmBackend();
     }
 
     if (token) {
@@ -855,7 +862,13 @@ export default function App() {
         setStoredUser(me.user);
       } catch (err) {
         logDevError("Fetch current user", err);
-        if (err?.name === "ApiUnreachableError") {
+        const isUnavailable =
+          err?.name === "ApiUnreachableError" ||
+          err?.status === 502 ||
+          err?.status === 503 ||
+          err?.status === 504;
+        if (isUnavailable) {
+          setUser(getStoredUser());
           markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           setAuthChecking(false);
           return;
@@ -874,7 +887,7 @@ export default function App() {
       setUser(null);
       setAuthChecking(false);
     }
-  }, [markApiUnreachable]);
+  }, [markApiUnreachable, showToast]);
 
   useEffect(() => {
     initializeApp();
@@ -1176,7 +1189,7 @@ export default function App() {
     showToast("Your material is now live on the feed!");
   }
 
-  async function handleQueueOfflineUpload(payload) {
+  async function handleQueueOfflineUpload(payload, { serverWaking = false } = {}) {
     if (!user?.id) {
       throw new Error("Please log in to queue uploads.");
     }
@@ -1195,7 +1208,11 @@ export default function App() {
     });
     await refreshOutbox(user.id);
     navigate("/profile");
-    showToast("Saved to upload outbox. Will upload when online.");
+    showToast(
+      serverWaking
+        ? "Server is taking a moment to respond. Saved to upload outbox to retry later."
+        : "Saved to upload outbox. Will upload when online."
+    );
   }
 
   async function handleRetryOutboxItem(item) {
@@ -1219,10 +1236,17 @@ export default function App() {
       showToast("Your pending notes were uploaded");
     } catch (err) {
       logDevError("Retry outbox item", err);
+      const isTransient =
+        err?.name === "ApiUnreachableError" ||
+        err?.status === 502 ||
+        err?.status === 503 ||
+        err?.status === 504;
       const friendlyMsg = getFriendlyError(err);
       await updateOutboxItem(item.id, {
-        status: "failed",
-        errorMessage: friendlyMsg,
+        status: isTransient ? "pending" : "failed",
+        errorMessage: isTransient
+          ? "Waiting to retry automatically when the server responds."
+          : friendlyMsg,
       });
       await refreshOutbox(userId);
       showToast(friendlyMsg, "error");
@@ -1850,6 +1874,16 @@ export default function App() {
             >
               ×
             </button>
+          </div>
+        ) : null}
+
+        {isServerWaking && isOnline && !isApiDownWhileOnline ? (
+          <div className="waking-banner" role="status" aria-live="polite">
+            <div className="spinner waking-spinner" aria-hidden="true" />
+            <span>
+              Waking up the server, this can take up to a minute on the first
+              visit...
+            </span>
           </div>
         ) : null}
 

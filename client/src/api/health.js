@@ -13,6 +13,7 @@ export const API_URL = import.meta.env.PROD
   : rawApiUrl || "http://localhost:5000/api";
 
 export const SERVER_ORIGIN = API_URL ? API_URL.replace(/\/api$/, "") : "";
+export const REQUEST_TIMEOUT_MS = 60000;
 
 export class ApiUnreachableError extends Error {
   constructor(message = FRIENDLY_GENERIC_MESSAGE) {
@@ -31,6 +32,25 @@ export class ApiError extends Error {
 }
 
 /**
+ * Fires a single silent GET /api/health request on app start to warm a sleeping backend.
+ */
+export function warmBackend() {
+  if (!API_URL) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  fetch(`${API_URL}/health`, { signal: controller.signal })
+    .catch((error) => {
+      logDevError("Silent warmup health check", error);
+    })
+    .finally(() => {
+      clearTimeout(timeoutId);
+    });
+}
+
+/**
  * Checks whether the backend API service is available.
  */
 export async function checkApiHealth() {
@@ -44,7 +64,7 @@ export async function checkApiHealth() {
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
   try {
     const response = await fetch(`${API_URL}/health`, {

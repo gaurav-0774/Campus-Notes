@@ -7,11 +7,114 @@ import {
   API_URL,
   ApiError,
   ApiUnreachableError,
+  REQUEST_TIMEOUT_MS,
   SERVER_ORIGIN,
 } from "./health.js";
 
 const TOKEN_KEY = "campusnotes_token";
 const USER_KEY = "campusnotes_user";
+
+export const GET_RETRY_DELAYS_MS = [2000, 5000, 10000];
+export const WAKING_THRESHOLD_MS = 4000;
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+
+const wakingRequestIds = new Set();
+const wakingListeners = new Set();
+let nextRequestSeq = 0;
+
+function emitWakingState() {
+  const isWaking = wakingRequestIds.size > 0;
+  for (const listener of wakingListeners) {
+    listener(isWaking);
+  }
+}
+
+/**
+ * Subscribes to slow/waking backend request state (> 4s without completion).
+ */
+export function subscribeServerWaking(listener) {
+  wakingListeners.add(listener);
+  listener(wakingRequestIds.size > 0);
+  return () => wakingListeners.delete(listener);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isOnlineDevice() {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
+}
+
+/**
+ * Runs fetch with a 60s timeout per attempt, auto-retrying GET requests (2s, 5s, 10s)
+ * on network failure, timeout, or 502/503/504, and emitting waking state after 4s.
+ */
+async function fetchWithTimeoutAndRetry(url, fetchOptions = {}, isGet = true) {
+  const reqId = ++nextRequestSeq;
+  const slowTimer = setTimeout(() => {
+    wakingRequestIds.add(reqId);
+    emitWakingState();
+  }, WAKING_THRESHOLD_MS);
+
+  const maxRetries = isGet ? GET_RETRY_DELAYS_MS.length : 0;
+  let lastError = null;
+
+  try {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(
+        () => controller.abort(),
+        REQUEST_TIMEOUT_MS
+      );
+
+      try {
+        const response = await fetch(url, {
+          ...fetchOptions,
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        if (
+          isGet &&
+          RETRYABLE_STATUSES.has(response.status) &&
+          attempt < maxRetries &&
+          isOnlineDevice()
+        ) {
+          logDevError(
+            `Transient HTTP ${response.status}; retrying GET (${attempt + 1}/${maxRetries})`,
+            url
+          );
+          await sleep(GET_RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+
+        return response;
+      } catch (error) {
+        clearTimeout(timeoutId);
+        lastError = error;
+
+        if (isGet && attempt < maxRetries && isOnlineDevice()) {
+          logDevError(
+            `Network/timeout error; retrying GET (${attempt + 1}/${maxRetries})`,
+            error
+          );
+          await sleep(GET_RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+
+        throw error;
+      }
+    }
+
+    throw lastError || new Error(FRIENDLY_GENERIC_MESSAGE);
+  } finally {
+    clearTimeout(slowTimer);
+    if (wakingRequestIds.delete(reqId)) {
+      emitWakingState();
+    }
+  }
+}
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || "";
@@ -47,8 +150,8 @@ async function request(path, options = {}) {
     throw new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE);
   }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  const method = String(options.method || "GET").toUpperCase();
+  const isGet = method === "GET";
 
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
@@ -64,11 +167,15 @@ async function request(path, options = {}) {
   }
 
   try {
-    const response = await fetch(`${API_URL}${path}`, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
+    const response = await fetchWithTimeoutAndRetry(
+      `${API_URL}${path}`,
+      {
+        ...options,
+        method,
+        headers,
+      },
+      isGet
+    );
 
     const data = await response.json().catch(() => ({}));
 
@@ -89,8 +196,6 @@ async function request(path, options = {}) {
     }
     logDevError(`Network error on ${path}`, error);
     throw new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE);
-  } finally {
-    clearTimeout(timeoutId);
   }
 }
 
@@ -301,8 +406,16 @@ export function getDownloadUrl(postId) {
  * Downloads a post attachment as a Blob while reporting progress (0..100).
  */
 export async function downloadPostBlobWithProgress(post, onProgress) {
+  if (!API_URL) {
+    throw new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE);
+  }
+
   try {
-    const response = await fetch(getDownloadUrl(post.id));
+    const response = await fetchWithTimeoutAndRetry(
+      getDownloadUrl(post.id),
+      { method: "GET" },
+      true
+    );
     if (!response.ok) {
       logDevError(`Offline download failed (${response.status})`, post.id);
       throw new ApiError(

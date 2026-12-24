@@ -133,22 +133,28 @@ export default function UploadForm({
       onUploaded(data.post);
     } catch (err) {
       logDevError("Upload post", err);
-      if (err?.name === "ApiUnreachableError") {
-        // Fallback smoothly into offline outbox if connection dropped mid-submit
-        if (!navigator.onLine) {
-          try {
-            await onQueueOffline(payload);
-            return;
-          } catch (queueErr) {
-            logDevError("Fallback offline outbox", queueErr);
+      const isTransientUploadFailure =
+        err?.name === "ApiUnreachableError" ||
+        err?.status === 502 ||
+        err?.status === 503 ||
+        err?.status === 504;
+
+      if (isTransientUploadFailure) {
+        try {
+          await onQueueOffline(payload, { serverWaking: navigator.onLine });
+          return;
+        } catch (queueErr) {
+          logDevError("Fallback offline outbox", queueErr);
+          if (err?.name === "ApiUnreachableError") {
+            onApiUnreachable(getFriendlyError(err));
+          } else {
             setError(getFriendlyError(queueErr));
-            return;
           }
+          return;
         }
-        onApiUnreachable(getFriendlyError(err));
-      } else {
-        setError(getFriendlyError(err));
       }
+
+      setError(getFriendlyError(err));
     } finally {
       setSubmitting(false);
     }
