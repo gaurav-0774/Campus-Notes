@@ -8,6 +8,9 @@ server/.env.*
 client/.env
 client/.env.*
 !client/.env.example
+.capgo
+capgo.config.json
+*.pem
 
 # Dependencies
 node_modules/

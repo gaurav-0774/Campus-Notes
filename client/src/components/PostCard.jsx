@@ -27,6 +27,7 @@ export default function PostCard({
   offlineProgress = null,
   onOpenUser,
   onOpenPost,
+  onOpenComments,
   onLikePost,
   onSavePost,
   onSaveOffline,
@@ -362,13 +363,15 @@ export default function PostCard({
               type="button"
               className="engage-btn"
               aria-label="Comments"
-              disabled={post.isArchived || (!isOnline && !onOpenPost)}
+              disabled={post.isArchived || (!onOpenComments && !onOpenPost)}
               title={
                 post.isArchived
                   ? "Unarchive post to view comments"
                   : "Comments"
               }
-              onClick={() => onOpenPost?.(post.id)}
+              onClick={() =>
+                onOpenComments ? onOpenComments(post) : onOpenPost?.(post.id)
+              }
             >
               <svg
                 viewBox="0 0 24 24"

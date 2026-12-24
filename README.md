@@ -220,10 +220,10 @@ New-NetFirewallRule -DisplayName "CampusNotes API (5000)" -Direction Inbound -Pr
 4. Output APK location:
    - `client/android/app/build/outputs/apk/debug/app-debug.apk`
 
-### 3. Release & Production APK (HTTPS)
-`client/.env.app`, `client/capacitor.config.json`, and `client/android/app/src/main/AndroidManifest.xml` are already configured for production HTTPS (`https://campus-notes-1500.onrender.com/api` with cleartext traffic removed, `versionCode 2`, `versionName "1.0.1"`).
+### 3. Release & Production APK (HTTPS + Capgo Live Updates)
+`client/.env.app`, `client/capacitor.config.json`, and `client/android/app/src/main/AndroidManifest.xml` are already configured for production HTTPS (`https://campus-notes-1500.onrender.com/api` with cleartext traffic removed, Capgo `@capgo/capacitor-updater` auto-updates on the `production` channel, `versionCode 3`, `versionName "1.1.0"`). Because this release adds native OTA update support (`@capgo/capacitor-updater`), install this APK manually once before pushing live UI updates.
 
-1. Rebuild and sync web assets into Android:
+1. Rebuild and sync web assets and Capacitor plugins into Android:
    ```bash
    cd client
    npm run build:app
@@ -238,3 +238,34 @@ New-NetFirewallRule -DisplayName "CampusNotes API (5000)" -Direction Inbound -Pr
 6. Output APK location:
    - Debug APK: `client/android/app/build/outputs/apk/debug/app-debug.apk`
    - Signed Release APK: `client/android/app/build/outputs/apk/release/app-release.apk`
+
+## How to release a UI update
+
+Once users have installed the `1.1.0` (`versionCode 3`) APK, web UI updates reach both the Vercel PWA and installed Android apps without building a new APK:
+
+1. **Change code:** Edit and test your React/CSS changes locally in `client/src/`.
+2. **Push for web (`git push`):** Commit and push to your repository so Vercel deploys the updated web and PWA version automatically.
+3. **Upload OTA bundle (`npm run ota:upload`):** Export your Capgo API key in your shell (never commit it) and upload the production Android bundle (`dist/`) to the `production` channel:
+   - PowerShell:
+     ```powershell
+     cd client
+     $env:CAPGO_API_KEY="your_capgo_api_key"
+     npm run ota:upload
+     ```
+   - Bash / macOS / Linux:
+     ```bash
+     cd client
+     CAPGO_API_KEY="your_capgo_api_key" npm run ota:upload
+     ```
+   *(Capgo requires a unique version per bundle upload — for follow-up UI releases pass `-- --auto-bump patch` or `-- --bundle 1.1.1` after bumping `package.json`.)*
+4. **Automatic delivery to users:** Installed Android apps check for updates on launch and whenever returning to the foreground, download the new bundle automatically in the background, apply it the next time users open the app, call `notifyAppReady()` on startup (auto-rolling back if a broken bundle fails to boot), and show a brief **"App updated"** toast once applied.
+
+### When a new APK is still required
+Live OTA updates only replace the web bundle (`dist/` HTML/JS/CSS/assets). Build and distribute a new native APK via `npm run build:app` whenever you make native changes:
+- Installing, removing, or upgrading Capacitor plugins (`@capacitor/*`, `@capgo/*`)
+- Changing Android permissions or `<application>` config in `client/android/app/src/main/AndroidManifest.xml`
+- Updating app icons, splash screen assets, `appId`, or `build.gradle` settings (`versionCode` / SDK versions)
+- Upgrading Capacitor core/Android major or minor native versions
+
+### Native compatibility rule
+- Always keep uploaded OTA bundles compatible with the native plugins and Capacitor APIs compiled into the installed native app version (`1.1.0`). Never upload an OTA bundle that depends on newly added native plugins or permissions before users have installed a new native APK containing them.

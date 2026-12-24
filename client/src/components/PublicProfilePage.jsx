@@ -23,6 +23,7 @@ export default function PublicProfilePage({
   onRetry,
   onOpenUser,
   onOpenPost,
+  onOpenComments,
   onLikePost,
   onSavePost,
   onSaveOffline,
@@ -105,6 +106,7 @@ export default function PublicProfilePage({
         offlineProgressMap={offlineProgressMap}
         onOpenUser={onOpenUser}
         onOpenPost={onOpenPost}
+        onOpenComments={onOpenComments}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
         onSaveOffline={onSaveOffline}

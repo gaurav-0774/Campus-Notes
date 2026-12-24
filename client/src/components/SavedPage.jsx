@@ -11,6 +11,7 @@ export default function SavedPage({
   onRetry,
   onOpenUser,
   onOpenPost,
+  onOpenComments,
   onLikePost,
   onSavePost,
   onSaveOffline,
@@ -51,6 +52,7 @@ export default function SavedPage({
         onRetry={onRetry}
         onOpenUser={onOpenUser}
         onOpenPost={onOpenPost}
+        onOpenComments={onOpenComments}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
         onSaveOffline={onSaveOffline}

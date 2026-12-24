@@ -7,8 +7,83 @@ import { SplashScreen } from "@capacitor/splash-screen";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { logDevError } from "./errors.js";
 
+const APPLIED_OTA_BUNDLE_KEY = "campusnotes_applied_ota_bundle_id";
+
 export function isNativeApp() {
   return Capacitor.isNativePlatform();
+}
+
+/**
+ * Initializes Capgo live OTA updates exclusively inside native builds:
+ * confirms JS startup with notifyAppReady() to prevent rollback and notifies UI once an OTA bundle applies.
+ */
+export function initializeNativeUpdater({ onAppUpdated } = {}) {
+  if (!isNativeApp()) return () => {};
+
+  let disposed = false;
+  let listenerHandle = null;
+
+  function maybeNotifyApplied(bundle) {
+    if (disposed || !bundle?.id) return;
+
+    try {
+      if (bundle.id === "builtin") {
+        localStorage.removeItem(APPLIED_OTA_BUNDLE_KEY);
+        return;
+      }
+      if (localStorage.getItem(APPLIED_OTA_BUNDLE_KEY) !== bundle.id) {
+        localStorage.setItem(APPLIED_OTA_BUNDLE_KEY, bundle.id);
+        onAppUpdated?.();
+      }
+    } catch (err) {
+      logDevError("Capgo applied bundle tracking", err);
+    }
+  }
+
+  import("@capgo/capacitor-updater")
+    .then(async ({ CapacitorUpdater }) => {
+      if (disposed) return;
+
+      try {
+        const handle = await CapacitorUpdater.addListener(
+          "updaterEvent",
+          (event) => {
+            if (disposed) return;
+            if (event?.type === "set") {
+              maybeNotifyApplied(event.data?.bundle);
+            } else if (
+              event?.type === "downloadFailed" ||
+              event?.type === "updateFailed"
+            ) {
+              logDevError(`Capgo updater event (${event.type})`, event.data);
+            }
+          }
+        );
+
+        if (disposed) {
+          handle?.remove?.().catch(() => {});
+        } else {
+          listenerHandle = handle;
+        }
+      } catch (err) {
+        logDevError("Capgo updaterEvent listener", err);
+      }
+
+      try {
+        const ready = await CapacitorUpdater.notifyAppReady();
+        maybeNotifyApplied(ready?.bundle);
+      } catch (err) {
+        logDevError("Capgo notifyAppReady", err);
+      }
+    })
+    .catch((err) => {
+      logDevError("Load Capgo CapacitorUpdater", err);
+    });
+
+  return () => {
+    disposed = true;
+    listenerHandle?.remove?.().catch(() => {});
+  };
 }
 
 /**

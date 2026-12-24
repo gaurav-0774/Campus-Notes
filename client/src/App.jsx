@@ -33,6 +33,7 @@ import { warmBackend } from "./api/health.js";
 import AdminPage from "./components/AdminPage.jsx";
 import AuthForm from "./components/AuthForm.jsx";
 import Avatar from "./components/Avatar.jsx";
+import CommentSheet from "./components/CommentSheet.jsx";
 import ConfirmModal from "./components/ConfirmModal.jsx";
 import EditPostModal from "./components/EditPostModal.jsx";
 import FeedControls from "./components/FeedControls.jsx";
@@ -59,8 +60,10 @@ import {
 import {
   configureNativeShell,
   exitNativeApp,
+  initializeNativeUpdater,
   registerAndroidBackHandler,
 } from "./utils/native.js";
+import { usePwaInstall } from "./utils/usePwaInstall.js";
 import {
   addOutboxItem,
   clearOfflinePosts,
@@ -238,11 +241,16 @@ export default function App() {
   const [publicLoading, setPublicLoading] = useState(false);
   const [publicError, setPublicError] = useState(null);
 
-  // Post detail & comments state (/post/:id)
+  // Post detail state (/post/:id)
   const [detailPost, setDetailPost] = useState(null);
-  const [detailComments, setDetailComments] = useState([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState(null);
+
+  // Comments bottom sheet state (usable on feed, saved, profile, and post detail without reloading)
+  const [commentSheetPost, setCommentSheetPost] = useState(null);
+  const [sheetComments, setSheetComments] = useState([]);
+  const [sheetCommentsLoading, setSheetCommentsLoading] = useState(false);
+  const [sheetCommentsError, setSheetCommentsError] = useState(null);
 
   // Modals & toast
   const [editingPost, setEditingPost] = useState(null);
@@ -257,8 +265,11 @@ export default function App() {
   const myPostsReqIdRef = useRef(0);
   const publicReqIdRef = useRef(0);
   const detailReqIdRef = useRef(0);
+  const commentSheetReqIdRef = useRef(0);
   const syncingOutboxRef = useRef(false);
   const hasWarmedRef = useRef(false);
+
+  const pwaInstall = usePwaInstall();
 
   const userId = user?.id || "";
   const routeName = route.name;
@@ -289,17 +300,23 @@ export default function App() {
     editingPost: null,
     deletingPost: null,
     reportTarget: null,
+    commentSheetPost: null,
     routeName: "feed",
   });
   nativeBackStateRef.current = {
     editingPost,
     deletingPost,
     reportTarget,
+    commentSheetPost,
     routeName,
   };
 
   useEffect(() => {
     configureNativeShell();
+
+    const removeUpdaterListener = initializeNativeUpdater({
+      onAppUpdated: () => showToast("App updated"),
+    });
 
     function handleToastEvent(event) {
       const msg = event?.detail?.message;
@@ -322,6 +339,11 @@ export default function App() {
         setReportTarget(null);
         return;
       }
+      if (current.commentSheetPost) {
+        commentSheetReqIdRef.current += 1;
+        setCommentSheetPost(null);
+        return;
+      }
       if (current.routeName !== "feed") {
         if (canGoBack && window.history.length > 1) {
           window.history.back();
@@ -337,6 +359,7 @@ export default function App() {
     return () => {
       window.removeEventListener("campusnotes:toast", handleToastEvent);
       removeBackListener();
+      removeUpdaterListener();
     };
   }, [showToast]);
 
@@ -685,10 +708,8 @@ export default function App() {
           if (reqId !== detailReqIdRef.current) return;
           if (cachedDetail?.post) {
             setDetailPost(cachedDetail.post);
-            setDetailComments(cachedDetail.comments || []);
           } else if (offlineEntry?.post) {
             setDetailPost(offlineEntry.post);
-            setDetailComments([]);
           } else {
             setDetailError({
               status: null,
@@ -707,14 +728,10 @@ export default function App() {
       }
 
       try {
-        const [postData, commentsData] = await Promise.all([
-          fetchPostById(targetPostId),
-          fetchPostComments(targetPostId),
-        ]);
+        const postData = await fetchPostById(targetPostId);
         if (reqId !== detailReqIdRef.current) return;
         setDetailPost(postData.post);
-        setDetailComments(commentsData.comments || []);
-        await savePostDetailCache(postData.post, commentsData.comments || []);
+        await savePostDetailCache(postData.post, []);
       } catch (err) {
         if (reqId !== detailReqIdRef.current) return;
         logDevError("Load post detail", err);
@@ -722,7 +739,6 @@ export default function App() {
           const cachedDetail = await getCachedPostDetail(targetPostId);
           if (cachedDetail?.post && !navigator.onLine) {
             setDetailPost(cachedDetail.post);
-            setDetailComments(cachedDetail.comments || []);
           } else {
             markApiUnreachable(FRIENDLY_GENERIC_MESSAGE);
           }
@@ -1135,6 +1151,17 @@ export default function App() {
     navigate(`/post/${postId}`);
   }
 
+  async function handleInstallFromProfile() {
+    const result = await pwaInstall.triggerInstall();
+    if (result === "accepted") {
+      showToast("Installing CampusNotes...");
+    } else if (result === "unavailable") {
+      showToast(
+        "Open your browser menu and choose Add to Home screen to install."
+      );
+    }
+  }
+
   function handleAuthSuccess(token, authenticatedUser, mode) {
     setStoredToken(token);
     setStoredUser(authenticatedUser);
@@ -1300,6 +1327,54 @@ export default function App() {
     showToast("Cleared all offline files.");
   }
 
+  const loadSheetComments = useCallback(async (post) => {
+    if (!post?.id) return;
+    const reqId = ++commentSheetReqIdRef.current;
+    setSheetCommentsLoading(true);
+    setSheetCommentsError(null);
+
+    if (!navigator.onLine) {
+      try {
+        const cachedDetail = await getCachedPostDetail(post.id);
+        if (reqId !== commentSheetReqIdRef.current) return;
+        setSheetComments(cachedDetail?.comments || []);
+      } finally {
+        if (reqId === commentSheetReqIdRef.current) {
+          setSheetCommentsLoading(false);
+        }
+      }
+      return;
+    }
+
+    try {
+      const data = await fetchPostComments(post.id);
+      if (reqId !== commentSheetReqIdRef.current) return;
+      const loadedComments = data.comments || [];
+      setSheetComments(loadedComments);
+      await savePostDetailCache(post, loadedComments);
+    } catch (err) {
+      if (reqId !== commentSheetReqIdRef.current) return;
+      logDevError("Load sheet comments", err);
+      setSheetCommentsError(getFriendlyErrorMeta(err));
+    } finally {
+      if (reqId === commentSheetReqIdRef.current) {
+        setSheetCommentsLoading(false);
+      }
+    }
+  }, []);
+
+  function handleOpenComments(post) {
+    if (!post?.id || post.isArchived) return;
+    setSheetComments([]);
+    setCommentSheetPost(post);
+    loadSheetComments(post);
+  }
+
+  function handleCloseComments() {
+    commentSheetReqIdRef.current += 1;
+    setCommentSheetPost(null);
+  }
+
   function updatePostAcrossLists(postId, updater) {
     setPosts((prev) => updatePostInList(prev, postId, updater));
     setSavedPosts((prev) => updatePostInList(prev, postId, updater));
@@ -1307,6 +1382,9 @@ export default function App() {
     setMyArchivedPosts((prev) => updatePostInList(prev, postId, updater));
     setPublicPosts((prev) => updatePostInList(prev, postId, updater));
     setDetailPost((prev) => (prev && prev.id === postId ? updater(prev) : prev));
+    setCommentSheetPost((prev) =>
+      prev && prev.id === postId ? updater(prev) : prev
+    );
   }
 
   async function handleToggleLike(post) {
@@ -1433,7 +1511,7 @@ export default function App() {
   async function handleAddComment(postId, text) {
     try {
       const data = await addPostComment(postId, text);
-      setDetailComments((prev) => [data.comment, ...prev]);
+      setSheetComments((prev) => [data.comment, ...prev]);
       updatePostAcrossLists(postId, (p) => ({
         ...p,
         commentsCount: data.commentsCount,
@@ -1449,12 +1527,13 @@ export default function App() {
   }
 
   async function handleDeleteComment(comment) {
-    const snapshotComments = detailComments;
+    const snapshotComments = sheetComments;
+    const snapshotSheetPost = commentSheetPost;
     const snapshotDetail = detailPost;
     const snapshotFeed = posts;
     const snapshotSaved = savedPosts;
 
-    setDetailComments((prev) => prev.filter((item) => item.id !== comment.id));
+    setSheetComments((prev) => prev.filter((item) => item.id !== comment.id));
     updatePostAcrossLists(comment.postId, (p) => ({
       ...p,
       commentsCount: Math.max(0, (p.commentsCount ?? 0) - 1),
@@ -1468,7 +1547,8 @@ export default function App() {
       }));
       showToast("Comment deleted.");
     } catch (err) {
-      setDetailComments(snapshotComments);
+      setSheetComments(snapshotComments);
+      setCommentSheetPost(snapshotSheetPost);
       setDetailPost(snapshotDetail);
       setPosts(snapshotFeed);
       setSavedPosts(snapshotSaved);
@@ -1845,7 +1925,16 @@ export default function App() {
       </header>
 
       <main className="container">
-        <PwaPrompts />
+        <PwaPrompts
+          showInstallBanner={pwaInstall.showInstallBanner}
+          onInstallClick={async () => {
+            const outcome = await pwaInstall.triggerInstall();
+            if (outcome === "dismissed") {
+              pwaInstall.dismissInstallBanner();
+            }
+          }}
+          onDismissInstall={pwaInstall.dismissInstallBanner}
+        />
 
         {!isOnline ? (
           <div className="offline-banner" role="status">
@@ -1978,6 +2067,7 @@ export default function App() {
             onRetry={loadSavedPostsData}
             onOpenUser={handleOpenPublicUser}
             onOpenPost={handleOpenPostDetail}
+            onOpenComments={handleOpenComments}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
             onSaveOffline={handleSaveOffline}
@@ -2014,6 +2104,7 @@ export default function App() {
             onChangePassword={handleChangePassword}
             onOpenUser={handleOpenPublicUser}
             onOpenPost={handleOpenPostDetail}
+            onOpenComments={handleOpenComments}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
             onSaveOffline={handleSaveOffline}
@@ -2024,6 +2115,8 @@ export default function App() {
             onDeletePost={(post) => setDeletingPost(post)}
             onGoUpload={handleOpenUpload}
             onOpenAdmin={() => navigate("/admin")}
+            showInstallOption={pwaInstall.canShowProfileInstall}
+            onInstallApp={handleInstallFromProfile}
             onLogout={handleLogout}
             onApiUnreachable={markApiUnreachable}
           />
@@ -2041,6 +2134,7 @@ export default function App() {
             onRetry={() => loadPublicProfileData(route.userId)}
             onOpenUser={handleOpenPublicUser}
             onOpenPost={handleOpenPostDetail}
+            onOpenComments={handleOpenComments}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
             onSaveOffline={handleSaveOffline}
@@ -2054,7 +2148,6 @@ export default function App() {
         ) : route.name === "post-detail" ? (
           <PostDetailPage
             post={detailPost}
-            comments={detailComments}
             loading={detailLoading}
             error={detailError}
             currentUser={user}
@@ -2065,6 +2158,7 @@ export default function App() {
             onBack={() => navigate("/")}
             onRetry={() => loadPostDetailData(route.postId)}
             onOpenUser={handleOpenPublicUser}
+            onOpenComments={handleOpenComments}
             onLikePost={handleToggleLike}
             onSavePost={handleToggleSave}
             onSaveOffline={handleSaveOffline}
@@ -2074,16 +2168,6 @@ export default function App() {
             onArchivePost={handleToggleArchive}
             onDeletePost={(post) => setDeletingPost(post)}
             onReportPost={handleOpenReportPost}
-            onReportComment={handleOpenReportComment}
-            onAddComment={handleAddComment}
-            onDeleteComment={handleDeleteComment}
-            onRequireLogin={() =>
-              openAuth(
-                "login",
-                "Log in to add a comment.",
-                window.location.pathname
-              )
-            }
           />
         ) : route.name === "not-found" ? (
           <StatusCard
@@ -2115,24 +2199,7 @@ export default function App() {
                   Join Now
                 </button>
               </div>
-            ) : (
-              <div className="composer-strip" style={{ marginBottom: 0 }}>
-                <div>
-                  <strong>Hi, {user.name.split(" ")[0]}</strong>
-                  <span className="muted">
-                    {" "}
-                    · {user.course} ({user.year})
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={handleOpenUpload}
-                >
-                  + Upload Note
-                </button>
-              </div>
-            )}
+            ) : null}
 
             <FeedControls
               searchInput={searchInput}
@@ -2144,6 +2211,8 @@ export default function App() {
               filterOptions={filterOptions}
               onClearAll={handleClearAllFilters}
               total={feedTotal}
+              showUploadCta={Boolean(user)}
+              onUploadClick={handleOpenUpload}
             />
 
             <FeedList
@@ -2159,6 +2228,7 @@ export default function App() {
               onGoAuth={() => openAuth("signup")}
               onOpenUser={handleOpenPublicUser}
               onOpenPost={handleOpenPostDetail}
+              onOpenComments={handleOpenComments}
               onLikePost={handleToggleLike}
               onSavePost={handleToggleSave}
               onSaveOffline={handleSaveOffline}
@@ -2246,6 +2316,33 @@ export default function App() {
           </div>
         </nav>
       ) : null}
+
+      <CommentSheet
+        post={commentSheetPost}
+        comments={sheetComments}
+        loading={sheetCommentsLoading}
+        error={sheetCommentsError}
+        currentUser={user}
+        isOnline={isOnline}
+        modalOpenAbove={Boolean(reportTarget || editingPost || deletingPost)}
+        onClose={handleCloseComments}
+        onRetry={() => commentSheetPost && loadSheetComments(commentSheetPost)}
+        onOpenUser={(uid) => {
+          handleCloseComments();
+          handleOpenPublicUser(uid);
+        }}
+        onReportComment={handleOpenReportComment}
+        onAddComment={handleAddComment}
+        onDeleteComment={handleDeleteComment}
+        onRequireLogin={() => {
+          handleCloseComments();
+          openAuth(
+            "login",
+            "Log in to add a comment.",
+            window.location.pathname
+          );
+        }}
+      />
 
       <EditPostModal
         post={editingPost}

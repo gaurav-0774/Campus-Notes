@@ -55,6 +55,7 @@ export default function ProfilePage({
   onChangePassword,
   onOpenUser,
   onOpenPost,
+  onOpenComments,
   onLikePost,
   onSavePost,
   onSaveOffline,
@@ -65,6 +66,8 @@ export default function ProfilePage({
   onDeletePost,
   onGoUpload,
   onOpenAdmin,
+  showInstallOption = false,
+  onInstallApp,
   onLogout,
   onApiUnreachable,
 }) {
@@ -311,6 +314,15 @@ export default function ProfilePage({
               >
                 {showChangePassword ? "Close Password" : "Change Password"}
               </button>
+              {showInstallOption && onInstallApp ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={onInstallApp}
+                >
+                  Install app
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-ghost-danger btn-sm"
@@ -621,6 +633,7 @@ export default function ProfilePage({
         onGoUpload={onGoUpload}
         onOpenUser={onOpenUser}
         onOpenPost={onOpenPost}
+        onOpenComments={onOpenComments}
         onLikePost={onLikePost}
         onSavePost={onSavePost}
         onSaveOffline={onSaveOffline}

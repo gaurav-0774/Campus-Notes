@@ -39,6 +39,7 @@ export default function FeedList({
   onGoAuth,
   onOpenUser,
   onOpenPost,
+  onOpenComments,
   onLikePost,
   onSavePost,
   onSaveOffline,
@@ -142,6 +143,7 @@ export default function FeedList({
           offlineProgress={offlineProgressMap?.[post.id] ?? null}
           onOpenUser={onOpenUser}
           onOpenPost={onOpenPost}
+          onOpenComments={onOpenComments}
           onLikePost={onLikePost}
           onSavePost={onSavePost}
           onSaveOffline={onSaveOffline}

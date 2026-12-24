@@ -9,6 +9,11 @@
     "allowMixedContent": false
   },
   "plugins": {
+    "CapacitorUpdater": {
+      "autoUpdate": true,
+      "defaultChannel": "production",
+      "resetWhenUpdate": true
+    },
     "SplashScreen": {
       "launchAutoHide": true,
       "backgroundColor": "#4f46e5",
