@@ -47,13 +47,23 @@ const devOrigins = isProduction
       "http://127.0.0.1:4173",
     ];
 
+const androidWebViewOrigins = [
+  "https://localhost",
+  "http://localhost",
+  "capacitor://localhost",
+];
+
+const vercelProductionOrigins = [
+  "https://campus-notes-cyan.vercel.app",
+  "https://campus-notes-chi.vercel.app",
+];
+
 const allowedOrigins = Array.from(
   new Set([
     ...clientUrlOrigins,
     ...devOrigins,
-    "https://localhost",
-    "capacitor://localhost",
-    "http://localhost",
+    ...androidWebViewOrigins,
+    ...vercelProductionOrigins,
   ])
 );
 

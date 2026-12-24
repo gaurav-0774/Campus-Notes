@@ -1,14 +1,8 @@
 import { useEffect, useState } from "react";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
+import { normalizePickedFile } from "../utils/files.js";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
-const ALLOWED_TYPES = new Set([
-  "application/pdf",
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-]);
 
 const YEAR_OPTIONS = [
   "1st Year",
@@ -62,21 +56,22 @@ export default function UploadForm({
       return;
     }
 
-    if (!ALLOWED_TYPES.has(picked.type)) {
+    const normalized = normalizePickedFile(picked, { allowPdf: true });
+    if (!normalized) {
       setFile(null);
       setError("Only PDF, JPG, PNG, and WEBP files are allowed.");
       event.target.value = "";
       return;
     }
 
-    if (picked.size > MAX_FILE_SIZE) {
+    if (normalized.size > MAX_FILE_SIZE) {
       setFile(null);
       setError("File exceeds the 10MB limit. Please choose a smaller file.");
       event.target.value = "";
       return;
     }
 
-    setFile(picked);
+    setFile(normalized);
   }
 
   async function handleSubmit(event) {
@@ -290,7 +285,7 @@ export default function UploadForm({
               id="post-file"
               name="file"
               type="file"
-              accept=".pdf,image/jpeg,image/png,image/webp"
+              accept="application/pdf,.pdf,image/jpeg,image/png,image/webp"
               onChange={handleFileChange}
               className="sr-only"
             />

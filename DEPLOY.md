@@ -96,21 +96,19 @@ node scripts/makeAdmin.js your-admin@email.com
 
 ---
 
-## 6. Point the Android App to Production (HTTPS)
+## 6. Android App Production Configuration (HTTPS)
 
-Once your Render backend is live on `https://`:
+The Capacitor Android app in `client/` is configured for production HTTPS:
 
-1. Update `client/.env.app`:
+1. `client/.env.app`:
    ```env
-   VITE_API_URL=https://campusnotes-api.onrender.com/api
+   VITE_API_URL=https://campus-notes-1500.onrender.com/api
    ```
-2. Remove cleartext HTTP allowances (required for Play Store / production security):
-   - In `client/android/app/src/main/AndroidManifest.xml`, remove `android:usesCleartextTraffic="true"` from `<application>`.
-   - In `client/capacitor.config.json`, change `"cleartext": true` to `"cleartext": false` and `"allowMixedContent": true` to `"allowMixedContent": false`.
+2. Cleartext HTTP is disabled (`android:usesCleartextTraffic` removed in `client/android/app/src/main/AndroidManifest.xml`, and `"cleartext"` omitted / `"allowMixedContent": false` in `client/capacitor.config.json`).
 3. Rebuild and sync into Android:
    ```bash
    cd client
    npm run build:app
    npm run open:android
    ```
-4. Follow the **Signed Release APK** steps in `README.md` (`Build -> Generate Signed Bundle / APK...`) to produce `client/android/app/build/outputs/apk/release/app-release.apk`.
+4. Follow the **Release & Production APK (HTTPS)** steps in `README.md` to build `app-debug.apk` or a signed `app-release.apk`.

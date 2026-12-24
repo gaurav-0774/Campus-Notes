@@ -1,17 +1,12 @@
 import { useEffect, useState } from "react";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
+import { normalizePickedFile } from "../utils/files.js";
 import Avatar from "./Avatar.jsx";
 import ConfirmModal from "./ConfirmModal.jsx";
 import FeedList from "./FeedList.jsx";
 import StatusCard from "./StatusCard.jsx";
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
-const ALLOWED_AVATAR_TYPES = new Set([
-  "image/jpeg",
-  "image/jpg",
-  "image/png",
-  "image/webp",
-]);
 
 const YEAR_OPTIONS = [
   "1st Year",
@@ -140,19 +135,20 @@ export default function ProfilePage({
       setAvatarFile(null);
       return;
     }
-    if (!ALLOWED_AVATAR_TYPES.has(picked.type)) {
+    const normalized = normalizePickedFile(picked, { allowPdf: false });
+    if (!normalized) {
       setAvatarFile(null);
       setProfileFormError("Avatar must be a JPG, PNG, or WEBP image.");
       event.target.value = "";
       return;
     }
-    if (picked.size > MAX_AVATAR_BYTES) {
+    if (normalized.size > MAX_AVATAR_BYTES) {
       setAvatarFile(null);
       setProfileFormError("Avatar image exceeds the 2MB limit.");
       event.target.value = "";
       return;
     }
-    setAvatarFile(picked);
+    setAvatarFile(normalized);
     setRemoveAvatar(false);
   }
 

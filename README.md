@@ -220,10 +220,10 @@ New-NetFirewallRule -DisplayName "CampusNotes API (5000)" -Direction Inbound -Pr
 4. Output APK location:
    - `client/android/app/build/outputs/apk/debug/app-debug.apk`
 
-### 3. Signed Release APK (Production)
-> **Important Security Note:** Before building a production release APK, update `client/.env.app` to use an `https://` API URL, remove `android:usesCleartextTraffic="true"` from `client/android/app/src/main/AndroidManifest.xml`, and set `"cleartext": false` / `"allowMixedContent": false` in `client/capacitor.config.json`.
+### 3. Release & Production APK (HTTPS)
+`client/.env.app`, `client/capacitor.config.json`, and `client/android/app/src/main/AndroidManifest.xml` are already configured for production HTTPS (`https://campus-notes-1500.onrender.com/api` with cleartext traffic removed, `versionCode 2`, `versionName "1.0.1"`).
 
-1. Rebuild and sync with your production HTTPS URL:
+1. Rebuild and sync web assets into Android:
    ```bash
    cd client
    npm run build:app
@@ -232,8 +232,9 @@ New-NetFirewallRule -DisplayName "CampusNotes API (5000)" -Direction Inbound -Pr
    ```bash
    keytool -genkey -v -keystore campusnotes-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias campusnotes
    ```
-3. Open Android Studio (`npm run open:android`) and click **Build** -> **Generate Signed Bundle / APK...**.
-4. Select **APK** -> **Next**, browse to your `.jks` keystore file, enter your keystore password, key alias (`campusnotes`), and key password -> **Next**.
+3. Open Android Studio (`npm run open:android`) and click **Build** -> **Generate App Bundles or APKs** -> **Generate APKs** (for debug) or **Build** -> **Generate Signed App Bundle or APK...** (for signed release).
+4. For signed release: select **APK** -> **Next**, browse to your `.jks` keystore file, enter your keystore password, key alias (`campusnotes`), and key password -> **Next**.
 5. Choose the **release** build variant and click **Create**.
 6. Output APK location:
-   - `client/android/app/build/outputs/apk/release/app-release.apk`
+   - Debug APK: `client/android/app/build/outputs/apk/debug/app-debug.apk`
+   - Signed Release APK: `client/android/app/build/outputs/apk/release/app-release.apk`
