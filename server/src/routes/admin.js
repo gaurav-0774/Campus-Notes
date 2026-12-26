@@ -1,6 +1,8 @@
 import express from "express";
 import mongoose from "mongoose";
+import { isCloudinaryConfigured, getCloudinaryUsage } from "../config/cloudinary.js";
 import { requireAdmin, requireAuth } from "../middleware/auth.js";
+import { AdminLog } from "../models/AdminLog.js";
 import { Comment } from "../models/Comment.js";
 import { Post } from "../models/Post.js";
 import { Report } from "../models/Report.js";
@@ -42,6 +44,33 @@ async function deletePostAndRelated(post) {
   await deleteStoredFile(fileMeta);
 }
 
+async function runInOptionalTransaction(work) {
+  const session = await mongoose.startSession();
+  try {
+    let txResult;
+    await session.withTransaction(async () => {
+      txResult = await work(session);
+    });
+    return txResult;
+  } catch (error) {
+    const isTxUnsupported =
+      error?.code === 20 ||
+      error?.codeName === "IllegalOperation" ||
+      /Transaction numbers are only allowed on a replica set/i.test(
+        error?.message || ""
+      );
+    if (!isTxUnsupported) {
+      throw error;
+    }
+    console.warn(
+      "MongoDB transactions unavailable; falling back to idempotent sequential execution."
+    );
+    return work(null);
+  } finally {
+    await session.endSession();
+  }
+}
+
 router.get("/stats", async (_req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
@@ -54,13 +83,44 @@ router.get("/stats", async (_req, res, next) => {
       totalComments,
       pendingReports,
       postsLast7Days,
+      totalAvatars,
+      cloudinaryUsage,
     ] = await Promise.all([
       User.countDocuments(),
       Post.countDocuments(),
       Comment.countDocuments(),
       Report.countDocuments({ status: "pending" }),
       Post.countDocuments({ createdAt: { $gte: sevenDaysAgo } }),
+      User.countDocuments({ avatar: { $exists: true, $ne: "" } }),
+      getCloudinaryUsage(),
     ]);
+
+    let databaseUsage = null;
+    try {
+      const dbStats = await mongoose.connection.db.stats();
+      const usedBytes =
+        Number(dbStats?.totalSize) > 0
+          ? Number(dbStats.totalSize)
+          : (Number(dbStats?.storageSize) || 0) +
+              (Number(dbStats?.indexSize) || 0) ||
+            Number(dbStats?.dataSize) ||
+            0;
+      const limitBytes = 512 * 1024 * 1024;
+      if (dbStats?.ok && Number.isFinite(usedBytes)) {
+        databaseUsage = {
+          usedBytes,
+          limitBytes,
+          usedPercent: Math.min(
+            100,
+            Math.round((usedBytes / limitBytes) * 1000) / 10
+          ),
+        };
+      }
+    } catch (dbErr) {
+      console.error("Failed to fetch MongoDB dbStats:", dbErr.message);
+    }
+
+    const totalFiles = totalPosts + totalAvatars;
 
     return res.status(200).json({
       totalUsers,
@@ -68,6 +128,14 @@ router.get("/stats", async (_req, res, next) => {
       totalComments,
       pendingReports,
       postsLast7Days,
+      totalFiles,
+      storage: {
+        totalUsers,
+        totalPosts,
+        totalFiles,
+        database: databaseUsage,
+        cloudinary: cloudinaryUsage,
+      },
     });
   } catch (error) {
     return next(error);
@@ -440,24 +508,34 @@ router.get("/users", async (req, res, next) => {
       filter.$or = [{ name: rx }, { email: rx }, { course: rx }];
     }
 
-    const [users, postCounts] = await Promise.all([
+    const [users, postCounts, commentCounts] = await Promise.all([
       User.find(filter)
-        .select("-password -email")
+        .select("-password")
         .sort({ createdAt: -1 })
         .limit(100)
         .lean(),
       Post.aggregate([
         { $group: { _id: "$uploader", count: { $sum: 1 } } },
       ]),
+      Comment.aggregate([
+        { $group: { _id: "$author", count: { $sum: 1 } } },
+      ]),
     ]);
 
-    const countMap = new Map(
+    const postCountMap = new Map(
       postCounts.map((row) => [String(row._id), row.count])
+    );
+    const commentCountMap = new Map(
+      commentCounts.map((row) => [String(row._id), row.count])
     );
 
     return res.status(200).json({
       users: users.map((u) =>
-        formatAdminUser(u, countMap.get(String(u._id)) || 0)
+        formatAdminUser(
+          u,
+          postCountMap.get(String(u._id)) || 0,
+          commentCountMap.get(String(u._id)) || 0
+        )
       ),
     });
   } catch (error) {
@@ -477,7 +555,7 @@ router.patch("/users/:id/ban", async (req, res, next) => {
       return res.status(400).json({ message: "You cannot ban yourself." });
     }
 
-    const target = await User.findById(req.params.id).select("-password -email");
+    const target = await User.findById(req.params.id).select("-password");
     if (!target) {
       return res.status(404).json({ message: "User not found." });
     }
@@ -488,9 +566,12 @@ router.patch("/users/:id/ban", async (req, res, next) => {
         : !target.isBanned;
     await target.save();
 
-    const postCount = await Post.countDocuments({ uploader: target._id });
+    const [postCount, commentCount] = await Promise.all([
+      Post.countDocuments({ uploader: target._id }),
+      Comment.countDocuments({ author: target._id }),
+    ]);
     return res.status(200).json({
-      user: formatAdminUser(target, postCount),
+      user: formatAdminUser(target, postCount, commentCount),
     });
   } catch (error) {
     return next(error);
@@ -511,7 +592,7 @@ router.patch("/users/:id/role", async (req, res, next) => {
         .json({ message: "You cannot change your own admin role." });
     }
 
-    const target = await User.findById(req.params.id).select("-password -email");
+    const target = await User.findById(req.params.id).select("-password");
     if (!target) {
       return res.status(404).json({ message: "User not found." });
     }
@@ -530,11 +611,200 @@ router.patch("/users/:id/role", async (req, res, next) => {
 
     await target.save();
 
-    const postCount = await Post.countDocuments({ uploader: target._id });
+    const [postCount, commentCount] = await Promise.all([
+      Post.countDocuments({ uploader: target._id }),
+      Comment.countDocuments({ author: target._id }),
+    ]);
     return res.status(200).json({
-      user: formatAdminUser(target, postCount),
+      user: formatAdminUser(target, postCount, commentCount),
     });
   } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete("/users/:id", async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid user ID." });
+    }
+
+    if (String(req.params.id) === String(req.user._id)) {
+      return res.status(403).json({
+        message: "You cannot delete your own admin account.",
+      });
+    }
+
+    const targetUser = await User.findById(req.params.id);
+    if (!targetUser) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    if (targetUser.role === "admin") {
+      return res.status(403).json({
+        message: "Demote this admin before deleting their account.",
+      });
+    }
+
+    const userPosts = await Post.find({ uploader: targetUser._id }).lean();
+    const userPostIds = userPosts.map((post) => post._id);
+    const userPostIdSet = new Set(userPostIds.map((id) => String(id)));
+
+    const [userComments, commentsOnUserPosts] = await Promise.all([
+      Comment.find({ author: targetUser._id }).select("_id post").lean(),
+      userPostIds.length > 0
+        ? Comment.find({ post: { $in: userPostIds } }).select("_id").lean()
+        : [],
+    ]);
+
+    const otherPostCommentCounts = new Map();
+    for (const comment of userComments) {
+      const pid = String(comment.post);
+      if (userPostIdSet.has(pid)) continue;
+      otherPostCommentCounts.set(
+        pid,
+        (otherPostCommentCounts.get(pid) || 0) + 1
+      );
+    }
+
+    const deletedCommentIdMap = new Map();
+    for (const c of [...userComments, ...commentsOnUserPosts]) {
+      deletedCommentIdMap.set(String(c._id), c._id);
+    }
+    const allDeletedCommentIds = Array.from(deletedCommentIdMap.values());
+
+    const otherSavedPostIds = (
+      Array.isArray(targetUser.savedPosts) ? targetUser.savedPosts : []
+    ).filter((pid) => !userPostIdSet.has(String(pid)));
+
+    const fileMetasToDelete = userPosts.map((post) => ({
+      storage: post.storage,
+      fileUrl: post.fileUrl,
+      cloudinaryPublicId: post.cloudinaryPublicId,
+      cloudinaryResourceType: post.cloudinaryResourceType || "",
+      mimeType: post.mimeType,
+    }));
+
+    if (targetUser.avatar) {
+      fileMetasToDelete.push({
+        storage:
+          targetUser.avatarStorage ||
+          (targetUser.avatar.startsWith("/uploads/")
+            ? "local"
+            : isCloudinaryConfigured()
+              ? "cloudinary"
+              : ""),
+        fileUrl: targetUser.avatar,
+        cloudinaryPublicId: targetUser.avatarPublicId || "",
+        cloudinaryResourceType: targetUser.avatarResourceType || "image",
+        mimeType: "image/jpeg",
+      });
+    }
+
+    // Remove stored files (Cloudinary via public_id/resource_type or local) first in step (a);
+    // deletion is safe to re-run and failures are logged on the server only.
+    const fileResults = await Promise.allSettled(
+      fileMetasToDelete.map((meta) => deleteStoredFile(meta))
+    );
+    for (const resItem of fileResults) {
+      if (resItem.status === "rejected") {
+        console.error("[Admin Delete User File]", resItem.reason);
+      }
+    }
+
+    await runInOptionalTransaction(async (session) => {
+      const opts = session ? { session } : {};
+
+      // a) Remove all of the user's posts and clear references from others' saved lists
+      if (userPostIds.length > 0) {
+        await Post.deleteMany({ uploader: targetUser._id }, opts);
+        await User.updateMany(
+          { savedPosts: { $in: userPostIds } },
+          { $pull: { savedPosts: { $in: userPostIds } } },
+          opts
+        );
+      }
+
+      // b) Remove the user's comments and all comments on their posts; decrement counts on remaining posts
+      const commentFilterOr = [{ author: targetUser._id }];
+      if (userPostIds.length > 0) {
+        commentFilterOr.push({ post: { $in: userPostIds } });
+      }
+      await Comment.deleteMany({ $or: commentFilterOr }, opts);
+
+      for (const [postIdStr, decrementBy] of otherPostCommentCounts.entries()) {
+        await Post.updateOne(
+          { _id: postIdStr },
+          { $inc: { commentsCount: -decrementBy } },
+          opts
+        );
+        await Post.updateOne(
+          { _id: postIdStr, commentsCount: { $lt: 0 } },
+          { $set: { commentsCount: 0 } },
+          opts
+        );
+      }
+
+      // c) Remove likes and saved post counts on remaining posts
+      await Post.updateMany(
+        { likes: targetUser._id },
+        { $pull: { likes: targetUser._id }, $inc: { likesCount: -1 } },
+        opts
+      );
+      await Post.updateMany(
+        { likesCount: { $lt: 0 } },
+        { $set: { likesCount: 0 } },
+        opts
+      );
+
+      if (otherSavedPostIds.length > 0) {
+        await Post.updateMany(
+          { _id: { $in: otherSavedPostIds } },
+          { $inc: { savesCount: -1 } },
+          opts
+        );
+        await Post.updateMany(
+          { _id: { $in: otherSavedPostIds }, savesCount: { $lt: 0 } },
+          { $set: { savesCount: 0 } },
+          opts
+        );
+      }
+
+      // d) Remove reports made by the user or targeting the user's posts/comments
+      const reportOr = [{ reporter: targetUser._id }];
+      if (userPostIds.length > 0) {
+        reportOr.push({ post: { $in: userPostIds } });
+      }
+      if (allDeletedCommentIds.length > 0) {
+        reportOr.push({ comment: { $in: allDeletedCommentIds } });
+      }
+      await Report.deleteMany({ $or: reportOr }, opts);
+
+      // e) Delete the user document and record an AdminLog audit entry
+      await User.deleteOne({ _id: targetUser._id }, opts);
+      await AdminLog.create(
+        [
+          {
+            adminId: req.user._id,
+            action: "delete_user",
+            deletedUserId: targetUser._id,
+            deletedUserName: targetUser.name,
+            deletedUserEmail: targetUser.email,
+            timestamp: new Date(),
+          },
+        ],
+        opts
+      );
+    });
+
+    return res.status(200).json({
+      message: `${targetUser.name} has been deleted.`,
+      id: targetUser._id,
+    });
+  } catch (error) {
+    console.error("[Admin Delete User Error]", error);
     return next(error);
   }
 });

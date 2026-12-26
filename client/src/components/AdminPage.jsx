@@ -3,6 +3,7 @@ import {
   actOnAdminReport,
   deleteAdminComment,
   deleteAdminPost,
+  deleteAdminUser,
   fetchAdminPosts,
   fetchAdminReports,
   fetchAdminStats,
@@ -19,6 +20,22 @@ import {
 } from "../utils/errors.js";
 import ConfirmModal from "./ConfirmModal.jsx";
 import StatusCard from "./StatusCard.jsx";
+
+function formatStorageBytes(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return "0 MB";
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  if (num < 1024 * 1024 * 1024) {
+    return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function getBarToneClass(percent) {
+  if (percent >= 90) return "danger";
+  if (percent >= 75) return "warn";
+  return "";
+}
 
 export default function AdminPage({
   currentUser,
@@ -216,6 +233,17 @@ export default function AdminPage({
             : `${res.user.name} set to student.`
         );
         await loadUsers(userSearch);
+      } else if (confirmAction.kind === "delete-user") {
+        await deleteAdminUser(confirmAction.userId);
+        setAdminUsers((prev) =>
+          prev.filter((item) => String(item.id) !== String(confirmAction.userId))
+        );
+        onToast(`${confirmAction.userName} deleted permanently.`);
+        await Promise.all([
+          loadDashboard(),
+          loadReports(),
+          ...(adminPosts.length > 0 ? [loadPosts(postSearch)] : []),
+        ]);
       }
     } catch (err) {
       logDevError("Admin confirm action", err);
@@ -289,6 +317,98 @@ export default function AdminPage({
           </div>
         ) : null}
       </section>
+
+      {/* Storage & Usage Card */}
+      {!statsLoading && !statsError && stats ? (
+        <section className="card storage-stats-card" aria-label="Storage and resource usage">
+          <div className="section-head" style={{ marginBottom: "10px" }}>
+            <h2 className="section-subtitle" style={{ marginBottom: 0 }}>
+              Storage &amp; Usage
+            </h2>
+            <span className="muted results-meta">
+              {stats.storage?.cloudinary?.plan
+                ? `Cloudinary: ${stats.storage.cloudinary.plan}`
+                : "Cluster Summary"}
+            </span>
+          </div>
+
+          <div className="storage-summary-row">
+            <div className="stat-box">
+              <span className="stat-value">
+                {stats.storage?.totalUsers ?? stats.totalUsers}
+              </span>
+              <span className="stat-label">Total Users</span>
+            </div>
+            <div className="stat-box">
+              <span className="stat-value">
+                {stats.storage?.totalPosts ?? stats.totalPosts}
+              </span>
+              <span className="stat-label">Total Posts</span>
+            </div>
+            <div className="stat-box">
+              <span className="stat-value">
+                {stats.storage?.totalFiles ?? stats.totalFiles ?? stats.totalPosts}
+              </span>
+              <span className="stat-label">Files</span>
+            </div>
+          </div>
+
+          {stats.storage?.database || stats.storage?.cloudinary ? (
+            <div className="storage-bars">
+              {stats.storage?.database ? (
+                <div className="storage-meter">
+                  <div className="storage-meter-head">
+                    <strong>MongoDB Database</strong>
+                    <span className="muted">
+                      {formatStorageBytes(stats.storage.database.usedBytes)} / 512 MB (
+                      {stats.storage.database.usedPercent}%)
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      className={`progress-fill ${getBarToneClass(
+                        stats.storage.database.usedPercent
+                      )}`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(1, stats.storage.database.usedPercent)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {stats.storage?.cloudinary ? (
+                <div className="storage-meter">
+                  <div className="storage-meter-head">
+                    <strong>Cloudinary Usage</strong>
+                    <span className="muted">
+                      {stats.storage.cloudinary.mode === "bytes"
+                        ? `${formatStorageBytes(stats.storage.cloudinary.used)} / ${formatStorageBytes(stats.storage.cloudinary.limit)} (${stats.storage.cloudinary.usedPercent}%)`
+                        : `${Number(stats.storage.cloudinary.used).toFixed(2)} / ${stats.storage.cloudinary.limit} credits (${stats.storage.cloudinary.usedPercent}%)`}
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div
+                      className={`progress-fill ${getBarToneClass(
+                        stats.storage.cloudinary.usedPercent
+                      )}`}
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.max(1, stats.storage.cloudinary.usedPercent)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Admin Tabs */}
       <div className="segmented admin-tabs" role="tablist" aria-label="Admin sections">
@@ -632,9 +752,15 @@ export default function AdminPage({
                         <h2 className="offline-item-title">
                           {u.name} {isSelf ? "(You)" : ""}
                         </h2>
+                        {u.email ? (
+                          <p className="muted" style={{ margin: "2px 0 0", fontSize: "0.82rem" }}>
+                            {u.email}
+                          </p>
+                        ) : null}
                         <p className="muted">
                           {u.course} · {u.year} · {u.postCount}{" "}
-                          {u.postCount === 1 ? "post" : "posts"}
+                          {u.postCount === 1 ? "post" : "posts"} · {u.commentCount ?? 0}{" "}
+                          {(u.commentCount ?? 0) === 1 ? "comment" : "comments"}
                         </p>
                       </div>
                       <div className="admin-badges">
@@ -651,7 +777,7 @@ export default function AdminPage({
                       </div>
                     </div>
 
-                    <div className="profile-action-row" style={{ marginTop: "12px" }}>
+                    <div className="profile-action-row admin-user-actions" style={{ marginTop: "12px" }}>
                       <button
                         type="button"
                         className={`btn btn-sm ${
@@ -700,6 +826,51 @@ export default function AdminPage({
                       >
                         {u.role === "admin" ? "Demote" : "Promote Admin"}
                       </button>
+
+                      {!isSelf && u.role !== "admin" ? (
+                        <div className="admin-delete-block">
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            onClick={() =>
+                              setConfirmAction({
+                                kind: "delete-user",
+                                userId: u.id,
+                                userName: u.name,
+                                requiredText: u.email,
+                                requiredLabel: `Type ${u.email} to confirm`,
+                                title: `Delete ${u.name}?`,
+                                message:
+                                  "This cannot be undone. All of this user's posts, stored files, comments, likes, and reports will be permanently removed.",
+                                details: (
+                                  <>
+                                    <div>
+                                      <strong>Name:</strong> {u.name}
+                                    </div>
+                                    <div>
+                                      <strong>Email:</strong> {u.email}
+                                    </div>
+                                    <div>
+                                      <strong>Will delete:</strong> {u.postCount}{" "}
+                                      {u.postCount === 1 ? "post" : "posts"},{" "}
+                                      {u.commentCount ?? 0}{" "}
+                                      {(u.commentCount ?? 0) === 1
+                                        ? "comment"
+                                        : "comments"}
+                                    </div>
+                                  </>
+                                ),
+                                confirmLabel: "Delete",
+                              })
+                            }
+                          >
+                            Delete
+                          </button>
+                          <span className="admin-delete-hint">
+                            Ban if you only want to suspend.
+                          </span>
+                        </div>
+                      ) : null}
                     </div>
                   </article>
                 );
@@ -713,6 +884,9 @@ export default function AdminPage({
         open={Boolean(confirmAction)}
         title={confirmAction?.title || "Confirm Action"}
         message={confirmAction?.message || ""}
+        details={confirmAction?.details || null}
+        requiredText={confirmAction?.requiredText || ""}
+        requiredLabel={confirmAction?.requiredLabel || ""}
         confirmLabel={confirmAction?.confirmLabel || "Confirm"}
         danger
         loading={actionBusy}

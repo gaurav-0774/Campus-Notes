@@ -85,3 +85,61 @@ export async function deleteFromCloudinary(
 
   return lastResponse;
 }
+
+/**
+ * Queries Cloudinary Admin usage API; returns null cleanly if unconfigured or unavailable.
+ */
+export async function getCloudinaryUsage() {
+  if (!isCloudinaryConfigured()) return null;
+  configureCloudinary();
+
+  try {
+    const usage = await cloudinary.api.usage();
+    const storageUsedBytes = Number(usage?.storage?.usage);
+    const storageLimitBytes = Number(usage?.storage?.limit);
+    const creditsUsed = Number(usage?.credits?.usage);
+    const creditsLimit = Number(usage?.credits?.limit);
+    const filesCount = Number.isFinite(Number(usage?.objects?.usage))
+      ? Number(usage.objects.usage)
+      : Number.isFinite(Number(usage?.resources))
+        ? Number(usage.resources)
+        : null;
+
+    if (Number.isFinite(storageUsedBytes) && storageLimitBytes > 0) {
+      return {
+        mode: "bytes",
+        used: storageUsedBytes,
+        limit: storageLimitBytes,
+        usedPercent: Math.min(
+          100,
+          Math.round((storageUsedBytes / storageLimitBytes) * 1000) / 10
+        ),
+        plan: usage?.plan || "",
+        filesCount,
+      };
+    }
+
+    if (Number.isFinite(creditsUsed) && creditsLimit > 0) {
+      return {
+        mode: "credits",
+        used: creditsUsed,
+        limit: creditsLimit,
+        usedPercent: Math.min(
+          100,
+          Math.round((creditsUsed / creditsLimit) * 1000) / 10
+        ),
+        plan: usage?.plan || "",
+        filesCount,
+        storageBytes: Number.isFinite(storageUsedBytes) ? storageUsedBytes : null,
+      };
+    }
+
+    return null;
+  } catch (error) {
+    console.error(
+      "Failed to fetch Cloudinary usage:",
+      error?.error?.message || error?.message || "Unknown Cloudinary error"
+    );
+    return null;
+  }
+}

@@ -22,6 +22,7 @@ import {
   setStoredToken,
   setStoredUser,
   signupUser,
+  subscribeAuthExpired,
   subscribeServerWaking,
   toggleArchivePost,
   toggleLikePost,
@@ -48,6 +49,7 @@ import SavedPage from "./components/SavedPage.jsx";
 import StatusCard from "./components/StatusCard.jsx";
 import UploadForm from "./components/UploadForm.jsx";
 import {
+  FRIENDLY_AUTH_MESSAGE,
   FRIENDLY_GENERIC_MESSAGE,
   FRIENDLY_GENERIC_TITLE,
   FRIENDLY_NOT_FOUND_MESSAGE,
@@ -287,6 +289,27 @@ export default function App() {
 
   useEffect(() => {
     return subscribeServerWaking(setIsServerWaking);
+  }, []);
+
+  useEffect(() => {
+    return subscribeAuthExpired((message) => {
+      setUser(null);
+      setSavedPosts([]);
+      setMyActivePosts([]);
+      setMyArchivedPosts([]);
+      setProfileStats({ totalPosts: 0, archivedPosts: 0, activePosts: 0 });
+      setCommentSheetPost(null);
+      setEditingPost(null);
+      setDeletingPost(null);
+      setReportTarget(null);
+      const friendlyMsg = message || FRIENDLY_AUTH_MESSAGE;
+      setAuthPrompt(friendlyMsg);
+      setToast({ message: friendlyMsg, type: "error" });
+      if (window.location.pathname !== "/login") {
+        window.history.pushState({}, "", "/login");
+        setRoute({ name: "auth", mode: "login" });
+      }
+    });
   }, []);
 
   useEffect(() => {

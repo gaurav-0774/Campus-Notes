@@ -20,7 +20,19 @@ const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
 const wakingRequestIds = new Set();
 const wakingListeners = new Set();
+const authExpiredListeners = new Set();
 let nextRequestSeq = 0;
+
+export function subscribeAuthExpired(listener) {
+  authExpiredListeners.add(listener);
+  return () => authExpiredListeners.delete(listener);
+}
+
+function emitAuthExpired(message) {
+  for (const listener of authExpiredListeners) {
+    listener(message);
+  }
+}
 
 function emitWakingState() {
   const isWaking = wakingRequestIds.size > 0;
@@ -182,6 +194,16 @@ async function request(path, options = {}) {
     if (!response.ok) {
       if (response.status >= 500) {
         logDevError(`API ${response.status} on ${path}`, data);
+      }
+      if (
+        response.status === 401 &&
+        token &&
+        !path.startsWith("/auth/login") &&
+        !path.startsWith("/auth/signup")
+      ) {
+        setStoredToken("");
+        setStoredUser(null);
+        emitAuthExpired(data?.message || "Please log in to continue.");
       }
       throw new ApiError(
         data?.message || FRIENDLY_GENERIC_MESSAGE,
@@ -388,6 +410,12 @@ export function toggleBanAdminUser(userId) {
 export function toggleRoleAdminUser(userId) {
   return request(`/admin/users/${encodeURIComponent(userId)}/role`, {
     method: "PATCH",
+  });
+}
+
+export function deleteAdminUser(userId) {
+  return request(`/admin/users/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
   });
 }
 

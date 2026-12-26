@@ -175,16 +175,17 @@ Expected response when MongoDB is connected:
 - `GET /api/posts/:id/download` — Download the uploaded attachment
 
 ### Admin Moderation (JWT + Admin Role Required — `403` Otherwise)
-- `GET /api/admin/stats` — Total users, posts, comments, pending reports, and posts in the last 7 days
+- `GET /api/admin/stats` — Total users, posts, comments, pending reports, posts in the last 7 days, plus database & Cloudinary storage metrics
 - `GET /api/admin/reports` — Pending reports grouped by post (with reason counts and preview) plus pending comment reports
 - `PATCH /api/admin/reports/:id` — Moderate reports (`action`: `dismiss`, `resolve`, `hide`, `delete`, or `ban_uploader`)
 - `GET /api/admin/posts?search=` — Search all posts across the platform
 - `PATCH /api/admin/posts/:id/hide` — Toggle `isHidden` on any post
 - `DELETE /api/admin/posts/:id` — Delete any post and its stored file
 - `DELETE /api/admin/comments/:id` — Delete any comment
-- `GET /api/admin/users?search=` — Search users with post counts (never returns password hashes or emails)
+- `GET /api/admin/users?search=` — Search users with post & comment counts (admin-only)
 - `PATCH /api/admin/users/:id/ban` — Ban or unban a user (cannot ban self)
 - `PATCH /api/admin/users/:id/role` — Promote or demote a user's admin role (cannot change own role)
+- `DELETE /api/admin/users/:id` — Permanently delete a student account, their posts, Cloudinary/local files & avatar, comments, likes, saves, and reports, and record an `AdminLog` entry (cannot delete self or other admins)
 
 ---
 

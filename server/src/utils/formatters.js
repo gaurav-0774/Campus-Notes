@@ -43,16 +43,18 @@ export function formatPublicProfile(userDoc) {
   };
 }
 
-export function formatAdminUser(userDoc, postCount = 0) {
+export function formatAdminUser(userDoc, postCount = 0, commentCount = 0) {
   return {
     id: userDoc._id,
     name: userDoc.name,
+    email: userDoc.email || "",
     course: userDoc.course,
     year: userDoc.year,
     role: userDoc.role || "student",
     isBanned: Boolean(userDoc.isBanned),
     avatar: userDoc.avatar || "",
     postCount,
+    commentCount,
     createdAt: userDoc.createdAt,
   };
 }
