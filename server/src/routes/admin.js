@@ -1,15 +1,19 @@
 import express from "express";
 import mongoose from "mongoose";
 import { isCloudinaryConfigured, getCloudinaryUsage } from "../config/cloudinary.js";
+import { deleteStoryMediaAsset, deleteStoryWithMedia } from "../jobs/storyCleanup.js";
 import { requireAdmin, requireAuth } from "../middleware/auth.js";
 import { AdminLog } from "../models/AdminLog.js";
 import { Comment } from "../models/Comment.js";
 import { Post } from "../models/Post.js";
 import { Report } from "../models/Report.js";
+import { Story } from "../models/Story.js";
+import { StoryMediaCleanup } from "../models/StoryMediaCleanup.js";
 import { User } from "../models/User.js";
 import { formatAdminUser, formatPost } from "../utils/formatters.js";
 import { ensureDbReady } from "../utils/http.js";
 import { deleteStoredFile } from "../utils/storage.js";
+import { formatStory } from "./stories.js";
 
 const router = express.Router();
 
@@ -75,6 +79,7 @@ router.get("/stats", async (_req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
 
+    const now = new Date();
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
     const [
@@ -83,6 +88,7 @@ router.get("/stats", async (_req, res, next) => {
       totalComments,
       pendingReports,
       postsLast7Days,
+      activeStories,
       totalAvatars,
       cloudinaryUsage,
     ] = await Promise.all([
@@ -91,6 +97,7 @@ router.get("/stats", async (_req, res, next) => {
       Comment.countDocuments(),
       Report.countDocuments({ status: "pending" }),
       Post.countDocuments({ createdAt: { $gte: sevenDaysAgo } }),
+      Story.countDocuments({ isHidden: { $ne: true }, expiresAt: { $gt: now } }),
       User.countDocuments({ avatar: { $exists: true, $ne: "" } }),
       getCloudinaryUsage(),
     ]);
@@ -128,6 +135,7 @@ router.get("/stats", async (_req, res, next) => {
       totalComments,
       pendingReports,
       postsLast7Days,
+      activeStories,
       totalFiles,
       storage: {
         totalUsers,
@@ -352,6 +360,154 @@ router.patch("/reports/:id", async (req, res, next) => {
     }
 
     return res.status(400).json({ message: "Unsupported report action." });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/stories", async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    const now = new Date();
+    const stories = await Story.find({
+      expiresAt: { $gt: now },
+    })
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .populate("user", "name course year avatar role isBanned")
+      .lean();
+
+    const validStories = stories.filter((story) => Boolean(story.user));
+    const storyIds = validStories.map((story) => story._id);
+
+    const pendingReports =
+      storyIds.length > 0
+        ? await Report.find({
+            targetType: "story",
+            story: { $in: storyIds },
+            status: "pending",
+          })
+            .sort({ createdAt: -1 })
+            .populate("reporter", "name course year")
+            .lean()
+        : [];
+
+    const reportMap = new Map();
+    for (const rep of pendingReports) {
+      const sid = String(rep.story);
+      if (!reportMap.has(sid)) {
+        reportMap.set(sid, { count: 0, reasonCounts: {}, reports: [] });
+      }
+      const entry = reportMap.get(sid);
+      entry.count += 1;
+      entry.reasonCounts[rep.reason] =
+        (entry.reasonCounts[rep.reason] || 0) + 1;
+      entry.reports.push({
+        id: rep._id,
+        reason: rep.reason,
+        note: rep.note || "",
+        reporter: {
+          id: rep.reporter?._id || null,
+          name: rep.reporter?.name || "Unknown Student",
+        },
+        createdAt: rep.createdAt,
+      });
+    }
+
+    const formatted = validStories.map((story) => {
+      const item = formatStory(story, req.user._id, { includeAdmin: true });
+      item.user.isBanned = Boolean(story.user?.isBanned);
+      item.user.role = story.user?.role || "student";
+      const repInfo = reportMap.get(String(story._id));
+      item.pendingReports = repInfo ? repInfo.count : 0;
+      item.reportCount = item.pendingReports;
+      item.reasonCounts = repInfo ? repInfo.reasonCounts : {};
+      item.reports = repInfo ? repInfo.reports.slice(0, 5) : [];
+      return item;
+    });
+
+    return res.status(200).json({ stories: formatted });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.patch("/stories/:id/hide", async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid story ID." });
+    }
+
+    const story = await Story.findById(req.params.id);
+    if (!story) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    const nextHidden =
+      typeof req.body.isHidden === "boolean"
+        ? req.body.isHidden
+        : !story.isHidden;
+
+    story.isHidden = nextHidden;
+    story.hiddenReason = nextHidden ? "Hidden by admin" : "";
+    if (!nextHidden) {
+      story.reportCount = 0;
+    }
+    await story.save();
+
+    if (nextHidden) {
+      await Report.updateMany(
+        { targetType: "story", story: story._id, status: "pending" },
+        { $set: { status: "resolved" } }
+      );
+    } else {
+      await Report.updateMany(
+        { targetType: "story", story: story._id, status: "pending" },
+        { $set: { status: "dismissed" } }
+      );
+    }
+
+    const populated = await Story.findById(story._id)
+      .populate("user", "name course year avatar role isBanned")
+      .lean();
+
+    const formatted = formatStory(populated, req.user._id, {
+      includeAdmin: true,
+    });
+    formatted.user.isBanned = Boolean(populated.user?.isBanned);
+    formatted.user.role = populated.user?.role || "student";
+    formatted.pendingReports = 0;
+    formatted.reportCount = 0;
+    formatted.reasonCounts = {};
+    formatted.reports = [];
+
+    return res.status(200).json({ story: formatted });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.delete("/stories/:id", async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid story ID." });
+    }
+
+    const story = await Story.findById(req.params.id);
+    if (!story) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    await deleteStoryWithMedia(story);
+    return res.status(200).json({
+      message: "Story deleted by admin.",
+      id: story._id,
+    });
   } catch (error) {
     return next(error);
   }
@@ -648,9 +804,13 @@ router.delete("/users/:id", async (req, res, next) => {
       });
     }
 
-    const userPosts = await Post.find({ uploader: targetUser._id }).lean();
+    const [userPosts, userStories] = await Promise.all([
+      Post.find({ uploader: targetUser._id }).lean(),
+      Story.find({ user: targetUser._id }).lean(),
+    ]);
     const userPostIds = userPosts.map((post) => post._id);
     const userPostIdSet = new Set(userPostIds.map((id) => String(id)));
+    const userStoryIds = userStories.map((story) => story._id);
 
     const [userComments, commentsOnUserPosts] = await Promise.all([
       Comment.find({ author: targetUser._id }).select("_id post").lean(),
@@ -772,7 +932,7 @@ router.delete("/users/:id", async (req, res, next) => {
         );
       }
 
-      // d) Remove reports made by the user or targeting the user's posts/comments
+      // d) Remove reports made by the user or targeting the user's posts/comments/stories
       const reportOr = [{ reporter: targetUser._id }];
       if (userPostIds.length > 0) {
         reportOr.push({ post: { $in: userPostIds } });
@@ -780,7 +940,20 @@ router.delete("/users/:id", async (req, res, next) => {
       if (allDeletedCommentIds.length > 0) {
         reportOr.push({ comment: { $in: allDeletedCommentIds } });
       }
+      if (userStoryIds.length > 0) {
+        reportOr.push({ story: { $in: userStoryIds } });
+      }
       await Report.deleteMany({ $or: reportOr }, opts);
+
+      // d2) Remove user's stories and strip user from other stories' viewers
+      if (userStoryIds.length > 0) {
+        await Story.deleteMany({ user: targetUser._id }, opts);
+      }
+      await Story.updateMany(
+        { "viewers.user": targetUser._id },
+        { $pull: { viewers: { user: targetUser._id } } },
+        opts
+      );
 
       // e) Delete the user document and record an AdminLog audit entry
       await User.deleteOne({ _id: targetUser._id }, opts);
@@ -798,6 +971,50 @@ router.delete("/users/:id", async (req, res, next) => {
         opts
       );
     });
+
+    if (userStories.length > 0) {
+      const storyMediaResults = await Promise.allSettled(
+        userStories
+          .filter(
+            (story) =>
+              story.type === "image" &&
+              story.storage &&
+              (story.publicId || story.mediaUrl)
+          )
+          .map(async (story) => {
+            const mediaRes = await deleteStoryMediaAsset({
+              storage: story.storage,
+              publicId: story.publicId,
+              resourceType: story.resourceType || "image",
+              fileUrl: story.mediaUrl,
+            });
+            if (mediaRes.ok) {
+              await StoryMediaCleanup.deleteOne({ storyId: story._id });
+            } else {
+              await StoryMediaCleanup.findOneAndUpdate(
+                { storyId: story._id },
+                {
+                  $set: {
+                    storage: story.storage,
+                    publicId: story.publicId,
+                    resourceType: story.resourceType || "image",
+                    fileUrl: story.mediaUrl,
+                    expiresAt: new Date(0),
+                    lastError: mediaRes.error || "Unknown error",
+                  },
+                  $inc: { attempts: 1 },
+                },
+                { upsert: true }
+              );
+            }
+          })
+      );
+      for (const resItem of storyMediaResults) {
+        if (resItem.status === "rejected") {
+          console.error("[Admin Delete User Story Media]", resItem.reason);
+        }
+      }
+    }
 
     return res.status(200).json({
       message: `${targetUser.name} has been deleted.`,

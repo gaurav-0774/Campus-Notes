@@ -48,6 +48,10 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
         runtimeCaching: [
           {
+            urlPattern: ({ url }) => url.pathname.startsWith("/api/stories"),
+            handler: "NetworkOnly",
+          },
+          {
             urlPattern: ({ url, request }) =>
               request.method === "GET" &&
               url.pathname.startsWith("/api/posts") &&

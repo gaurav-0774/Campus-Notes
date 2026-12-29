@@ -71,3 +71,13 @@ export const uploadLimiter = rateLimit({
     message: "Upload rate limit reached. Please try again in a few minutes.",
   },
 });
+
+export const storyCreateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    message: "Too many story uploads right now. Please try again in a few minutes.",
+  },
+});

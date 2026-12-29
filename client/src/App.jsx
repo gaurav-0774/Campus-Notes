@@ -5,6 +5,7 @@ import {
   createPost,
   deleteComment,
   deletePost,
+  deleteStory,
   downloadPostBlobWithProgress,
   fetchCurrentUser,
   fetchMyPosts,
@@ -13,12 +14,15 @@ import {
   fetchPostComments,
   fetchPosts,
   fetchSavedPosts,
+  fetchStoriesFeed,
   fetchUserProfile,
   getStoredToken,
   getStoredUser,
   loginUser,
+  markStoryViewed,
   reportComment,
   reportPost,
+  reportStory,
   setStoredToken,
   setStoredUser,
   signupUser,
@@ -36,6 +40,7 @@ import AuthForm from "./components/AuthForm.jsx";
 import Avatar from "./components/Avatar.jsx";
 import CommentSheet from "./components/CommentSheet.jsx";
 import ConfirmModal from "./components/ConfirmModal.jsx";
+import CreateStoryModal from "./components/CreateStoryModal.jsx";
 import EditPostModal from "./components/EditPostModal.jsx";
 import FeedControls from "./components/FeedControls.jsx";
 import FeedList from "./components/FeedList.jsx";
@@ -47,6 +52,8 @@ import PwaPrompts from "./components/PwaPrompts.jsx";
 import ReportModal from "./components/ReportModal.jsx";
 import SavedPage from "./components/SavedPage.jsx";
 import StatusCard from "./components/StatusCard.jsx";
+import StoryBar from "./components/StoryBar.jsx";
+import StoryViewer from "./components/StoryViewer.jsx";
 import UploadForm from "./components/UploadForm.jsx";
 import {
   FRIENDLY_AUTH_MESSAGE,
@@ -254,6 +261,23 @@ export default function App() {
   const [sheetCommentsLoading, setSheetCommentsLoading] = useState(false);
   const [sheetCommentsError, setSheetCommentsError] = useState(null);
 
+  // Stories state (strictly in-memory: never cached in Service Worker or IndexedDB)
+  const [storyGroups, setStoryGroups] = useState([]);
+  const [storiesLoading, setStoriesLoading] = useState(false);
+  const [storiesError, setStoriesError] = useState(null);
+  const [myActiveStoriesCount, setMyActiveStoriesCount] = useState(0);
+  const [storyDailyLimit, setStoryDailyLimit] = useState(5);
+  const [createStoryOpen, setCreateStoryOpen] = useState(false);
+  const [storyViewerState, setStoryViewerState] = useState({
+    open: false,
+    groupIndex: 0,
+    storyIndex: 0,
+  });
+  const [deletingStory, setDeletingStory] = useState(null);
+  const [deleteStoryLoading, setDeleteStoryLoading] = useState(false);
+  const storyOverlayCloseRef = useRef(null);
+  const storyOverlayOpenRef = useRef(false);
+
   // Modals & toast
   const [editingPost, setEditingPost] = useState(null);
   const [deletingPost, setDeletingPost] = useState(null);
@@ -262,6 +286,7 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   const feedReqIdRef = useRef(0);
+  const storiesReqIdRef = useRef(0);
   const savedReqIdRef = useRef(0);
   const profileReqIdRef = useRef(0);
   const myPostsReqIdRef = useRef(0);
@@ -299,6 +324,11 @@ export default function App() {
       setMyArchivedPosts([]);
       setProfileStats({ totalPosts: 0, archivedPosts: 0, activePosts: 0 });
       setCommentSheetPost(null);
+      setStoryGroups([]);
+      setMyActiveStoriesCount(0);
+      setCreateStoryOpen(false);
+      setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
+      setDeletingStory(null);
       setEditingPost(null);
       setDeletingPost(null);
       setReportTarget(null);
@@ -322,14 +352,20 @@ export default function App() {
   const nativeBackStateRef = useRef({
     editingPost: null,
     deletingPost: null,
+    deletingStory: null,
     reportTarget: null,
+    createStoryOpen: false,
+    storyViewerOpen: false,
     commentSheetPost: null,
     routeName: "feed",
   });
   nativeBackStateRef.current = {
     editingPost,
     deletingPost,
+    deletingStory,
     reportTarget,
+    createStoryOpen,
+    storyViewerOpen: storyViewerState.open,
     commentSheetPost,
     routeName,
   };
@@ -358,8 +394,23 @@ export default function App() {
         setDeletingPost(null);
         return;
       }
+      if (current.deletingStory) {
+        setDeletingStory(null);
+        return;
+      }
       if (current.reportTarget) {
         setReportTarget(null);
+        return;
+      }
+      if (current.createStoryOpen) {
+        setCreateStoryOpen(false);
+        return;
+      }
+      if (current.storyViewerOpen) {
+        if (storyOverlayOpenRef.current && storyOverlayCloseRef.current?.()) {
+          return;
+        }
+        setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
         return;
       }
       if (current.commentSheetPost) {
@@ -461,6 +512,41 @@ export default function App() {
       message,
     });
   }, []);
+
+  const loadStories = useCallback(async () => {
+    if (!userId || !navigator.onLine) {
+      setStoriesLoading(false);
+      setStoriesError(null);
+      return;
+    }
+
+    const reqId = ++storiesReqIdRef.current;
+    setStoriesLoading(true);
+    setStoriesError(null);
+    try {
+      const data = await fetchStoriesFeed();
+      if (reqId !== storiesReqIdRef.current) return;
+      setStoryGroups(data.groups || []);
+      setMyActiveStoriesCount(data.myActiveCount ?? 0);
+      setStoryDailyLimit(data.dailyLimit ?? 5);
+    } catch (err) {
+      if (reqId !== storiesReqIdRef.current) return;
+      logDevError("Load stories feed", err);
+      if (err?.name !== "ApiUnreachableError") {
+        setStoriesError(getFriendlyErrorMeta(err));
+      } else {
+        setStoriesError({
+          title: "Couldn't load stories",
+          message: "Stories need a steady internet connection.",
+          isNotFound: false,
+        });
+      }
+    } finally {
+      if (reqId === storiesReqIdRef.current) {
+        setStoriesLoading(false);
+      }
+    }
+  }, [userId]);
 
   const loadFeed = useCallback(
     async ({
@@ -961,6 +1047,22 @@ export default function App() {
     }
   }, [isOnline, apiStatus.healthy, authChecking, userId, syncOutbox]);
 
+  // Load fresh stories when viewing feed online while authenticated (never cached).
+  useEffect(() => {
+    if (apiStatus.checking || authChecking) return undefined;
+    if (routeName !== "feed") return undefined;
+    if (!isOnline || !apiStatus.healthy || !userId) {
+      setStoriesLoading(false);
+      setStoriesError(null);
+      return undefined;
+    }
+
+    loadStories();
+    return () => {
+      storiesReqIdRef.current += 1;
+    };
+  }, [routeName, userId, isOnline, apiStatus.checking, apiStatus.healthy, authChecking, loadStories]);
+
   // Fetch page 1 of feed whenever route is feed (or search/filter/sort/userId/online changes)
   useEffect(() => {
     if (apiStatus.checking || authChecking) return undefined;
@@ -1215,6 +1317,12 @@ export default function App() {
     setUser(null);
     setProfileTab("active");
     setSavedPosts([]);
+    setStoryGroups([]);
+    setMyActiveStoriesCount(0);
+    setStoriesError(null);
+    setCreateStoryOpen(false);
+    setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
+    setDeletingStory(null);
     setOutboxItems([]);
     setMyActivePosts([]);
     setMyArchivedPosts([]);
@@ -1768,11 +1876,153 @@ export default function App() {
     });
   }
 
+  const handleStoryViewersSheetChange = useCallback((isOpen, closeFn) => {
+    storyOverlayOpenRef.current = Boolean(isOpen);
+    storyOverlayCloseRef.current = closeFn || null;
+  }, []);
+
+  const handleStoryDisplayed = useCallback(
+    async (story) => {
+      if (!story?.id || story.isOwn || story.seen || !navigator.onLine) return;
+
+      // Update local state immediately so ring flips from unseen -> seen cleanly.
+      setStoryGroups((prev) =>
+        prev.map((group) => {
+          if (group.isOwn) return group;
+          if (!group.stories.some((item) => item.id === story.id)) return group;
+          const updatedStories = group.stories.map((item) =>
+            item.id === story.id ? { ...item, seen: true } : item
+          );
+          const unseenCount = updatedStories.filter((item) => !item.seen).length;
+          return {
+            ...group,
+            stories: updatedStories,
+            unseenCount,
+            hasUnseen: unseenCount > 0,
+          };
+        })
+      );
+
+      try {
+        await markStoryViewed(story.id);
+      } catch (err) {
+        logDevError("Mark story viewed", err);
+      }
+    },
+    []
+  );
+
+  function handleOpenCreateStory() {
+    if (!isOnline) {
+      showToast("Stories need internet to upload.", "error");
+      return;
+    }
+    if (!user) {
+      openAuth("login", "Log in to share a campus story.", "/");
+      return;
+    }
+    if (myActiveStoriesCount >= storyDailyLimit) {
+      showToast(
+        `You can share up to ${storyDailyLimit} active stories per day.`,
+        "error"
+      );
+      return;
+    }
+    setCreateStoryOpen(true);
+  }
+
+  function handleStoryCreated() {
+    setCreateStoryOpen(false);
+    showToast("Your story is live for 24 hours!");
+    loadStories();
+  }
+
+  function handleOpenReportStory(story) {
+    if (!isOnline || !story?.id) return;
+    if (!user) {
+      setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
+      openAuth("login", "Please log in to report content.", "/");
+      return;
+    }
+    setReportTarget({
+      type: "story",
+      id: story.id,
+      label: story.caption || story.text?.slice(0, 80) || `${story.user?.name}'s story`,
+    });
+  }
+
+  async function handleConfirmDeleteStory() {
+    if (!deletingStory) return;
+    const targetStory = deletingStory;
+    setDeleteStoryLoading(true);
+    try {
+      await deleteStory(targetStory.id);
+      setDeletingStory(null);
+      setStoryGroups((prev) => {
+        const currentGroupUserId =
+          prev[storyViewerState.groupIndex]?.user?.id || null;
+        const next = prev
+          .map((group) => ({
+            ...group,
+            stories: group.stories.filter((s) => s.id !== targetStory.id),
+          }))
+          .filter((group) => group.stories.length > 0);
+        const stillHasGroup =
+          currentGroupUserId &&
+          next.some((g) => String(g.user?.id) === String(currentGroupUserId));
+        if (!stillHasGroup) {
+          setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
+        } else {
+          const nextGroupIdx = next.findIndex(
+            (g) => String(g.user?.id) === String(currentGroupUserId)
+          );
+          const safeStory = Math.min(
+            storyViewerState.storyIndex,
+            Math.max(0, (next[nextGroupIdx]?.stories?.length || 1) - 1)
+          );
+          setStoryViewerState({
+            open: true,
+            groupIndex: nextGroupIdx,
+            storyIndex: safeStory,
+          });
+        }
+        return next;
+      });
+      setMyActiveStoriesCount((prev) => Math.max(0, prev - 1));
+      showToast("Story deleted.");
+    } catch (err) {
+      logDevError("Delete story", err);
+      showToast(getFriendlyError(err), "error");
+    } finally {
+      setDeleteStoryLoading(false);
+    }
+  }
+
   async function handleSubmitReport(target, payload) {
     if (target.type === "comment") {
       await reportComment(target.id, payload);
       setReportTarget(null);
       showToast("Comment reported. Thank you.");
+      return;
+    }
+
+    if (target.type === "story") {
+      const res = await reportStory(target.id, payload);
+      setReportTarget(null);
+      if (res.autoHidden) {
+        setStoryGroups((prev) =>
+          prev
+            .map((group) => ({
+              ...group,
+              stories: group.stories.filter((s) => s.id !== target.id),
+            }))
+            .filter((group) => group.stories.length > 0)
+        );
+        setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
+        showToast("Report submitted. Story was auto-hidden for review.");
+      } else {
+        showToast("Story reported. Thank you.");
+      }
       return;
     }
 
@@ -2224,6 +2474,21 @@ export default function App() {
               </div>
             ) : null}
 
+            <StoryBar
+              user={user}
+              isOnline={isOnline}
+              groups={storyGroups}
+              loading={storiesLoading}
+              error={storiesError}
+              myActiveCount={myActiveStoriesCount}
+              dailyLimit={storyDailyLimit}
+              onRetry={loadStories}
+              onCreateStory={handleOpenCreateStory}
+              onOpenGroup={(gIdx, sIdx) =>
+                setStoryViewerState({ open: true, groupIndex: gIdx, storyIndex: sIdx })
+              }
+            />
+
             <FeedControls
               searchInput={searchInput}
               onSearchChange={setSearchInput}
@@ -2377,6 +2642,52 @@ export default function App() {
         target={reportTarget}
         onSubmit={handleSubmitReport}
         onCancel={() => setReportTarget(null)}
+      />
+
+      <CreateStoryModal
+        open={createStoryOpen}
+        isOnline={isOnline}
+        myActiveCount={myActiveStoriesCount}
+        dailyLimit={storyDailyLimit}
+        onCreated={handleStoryCreated}
+        onClose={() => setCreateStoryOpen(false)}
+      />
+
+      <StoryViewer
+        groups={storyGroups}
+        groupIndex={storyViewerState.groupIndex}
+        storyIndex={storyViewerState.storyIndex}
+        open={storyViewerState.open}
+        currentUser={user}
+        isOnline={isOnline}
+        modalOpenAbove={Boolean(deletingStory || reportTarget)}
+        onNavigate={(nextGroupIdx, nextStoryIdx) =>
+          setStoryViewerState({
+            open: true,
+            groupIndex: nextGroupIdx,
+            storyIndex: nextStoryIdx,
+          })
+        }
+        onClose={() =>
+          setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 })
+        }
+        onStoryDisplayed={handleStoryDisplayed}
+        onDeleteStory={(story) => setDeletingStory(story)}
+        onReportStory={handleOpenReportStory}
+        onViewersSheetChange={handleStoryViewersSheetChange}
+      />
+
+      <ConfirmModal
+        open={Boolean(deletingStory)}
+        title="Delete Story?"
+        message="This cannot be undone. Your story will be removed immediately."
+        confirmLabel="Delete"
+        danger
+        loading={deleteStoryLoading}
+        onConfirm={handleConfirmDeleteStory}
+        onCancel={() => {
+          if (!deleteStoryLoading) setDeletingStory(null);
+        }}
       />
 
       <ConfirmModal

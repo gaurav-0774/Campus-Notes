@@ -14,7 +14,7 @@ const reportSchema = new mongoose.Schema(
   {
     targetType: {
       type: String,
-      enum: ["post", "comment"],
+      enum: ["post", "comment", "story"],
       required: true,
     },
     post: {
@@ -26,6 +26,12 @@ const reportSchema = new mongoose.Schema(
     comment: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Comment",
+      default: null,
+      index: true,
+    },
+    story: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Story",
       default: null,
       index: true,
     },
@@ -73,6 +79,14 @@ reportSchema.index(
   {
     unique: true,
     partialFilterExpression: { targetType: "comment" },
+  }
+);
+
+reportSchema.index(
+  { story: 1, reporter: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { targetType: "story" },
   }
 );
 

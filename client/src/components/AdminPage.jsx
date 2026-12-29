@@ -3,13 +3,17 @@ import {
   actOnAdminReport,
   deleteAdminComment,
   deleteAdminPost,
+  deleteAdminStory,
   deleteAdminUser,
   fetchAdminPosts,
   fetchAdminReports,
   fetchAdminStats,
+  fetchAdminStories,
   fetchAdminUsers,
+  resolveFileUrl,
   toggleBanAdminUser,
   toggleHideAdminPost,
+  toggleHideAdminStory,
   toggleRoleAdminUser,
 } from "../api/api.js";
 import {
@@ -18,6 +22,12 @@ import {
   getFriendlyErrorMeta,
   logDevError,
 } from "../utils/errors.js";
+import {
+  formatStoryTag,
+  formatStoryTimeRemaining,
+  formatStoryTimeShort,
+  getStoryGradientCss,
+} from "../utils/storyUtils.js";
 import ConfirmModal from "./ConfirmModal.jsx";
 import StatusCard from "./StatusCard.jsx";
 
@@ -44,7 +54,7 @@ export default function AdminPage({
   onApiUnreachable,
   onOpenPost,
 }) {
-  const [activeTab, setActiveTab] = useState("reports"); // "reports" | "posts" | "users"
+  const [activeTab, setActiveTab] = useState("reports"); // "reports" | "posts" | "stories" | "users"
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsError, setStatsError] = useState(null);
@@ -58,6 +68,10 @@ export default function AdminPage({
   const [adminPosts, setAdminPosts] = useState([]);
   const [postsLoading, setPostsLoading] = useState(false);
   const [postsError, setPostsError] = useState(null);
+
+  const [adminStories, setAdminStories] = useState([]);
+  const [storiesLoading, setStoriesLoading] = useState(false);
+  const [storiesError, setStoriesError] = useState(null);
 
   const [userSearch, setUserSearch] = useState("");
   const [adminUsers, setAdminUsers] = useState([]);
@@ -127,6 +141,24 @@ export default function AdminPage({
     [onApiUnreachable]
   );
 
+  const loadStories = useCallback(async () => {
+    setStoriesLoading(true);
+    setStoriesError(null);
+    try {
+      const data = await fetchAdminStories();
+      setAdminStories(data.stories || []);
+    } catch (err) {
+      logDevError("Admin stories", err);
+      if (err?.name === "ApiUnreachableError") {
+        onApiUnreachable(getFriendlyError(err));
+      } else {
+        setStoriesError(getFriendlyErrorMeta(err));
+      }
+    } finally {
+      setStoriesLoading(false);
+    }
+  }, [onApiUnreachable]);
+
   const loadUsers = useCallback(
     async (query = "") => {
       setUsersLoading(true);
@@ -161,6 +193,11 @@ export default function AdminPage({
     }, 300);
     return () => clearTimeout(timer);
   }, [isAdmin, activeTab, postSearch, loadPosts]);
+
+  useEffect(() => {
+    if (!isAdmin || activeTab !== "stories") return;
+    loadStories();
+  }, [isAdmin, activeTab, loadStories]);
 
   useEffect(() => {
     if (!isAdmin || activeTab !== "users") return undefined;
@@ -213,6 +250,17 @@ export default function AdminPage({
         await deleteAdminPost(confirmAction.postId);
         onToast("Post deleted by admin.");
         await Promise.all([loadPosts(postSearch), loadReports(), loadDashboard()]);
+      } else if (confirmAction.kind === "delete-story") {
+        await deleteAdminStory(confirmAction.storyId);
+        setAdminStories((prev) =>
+          prev.filter((item) => item.id !== confirmAction.storyId)
+        );
+        onToast("Story deleted by admin.");
+        await loadDashboard();
+      } else if (confirmAction.kind === "ban-story-uploader") {
+        await toggleBanAdminUser(confirmAction.userId);
+        onToast(`${confirmAction.userName} has been suspended.`);
+        await Promise.all([loadStories(), loadDashboard()]);
       } else if (confirmAction.kind === "delete-comment") {
         await deleteAdminComment(confirmAction.commentId);
         onToast("Comment deleted by admin.");
@@ -254,6 +302,20 @@ export default function AdminPage({
     }
   }
 
+  async function handleToggleHideStory(story) {
+    try {
+      const data = await toggleHideAdminStory(story.id);
+      setAdminStories((prev) =>
+        prev.map((item) => (item.id === story.id ? data.story : item))
+      );
+      onToast(data.story.isHidden ? "Story hidden." : "Story unhidden.");
+      await loadDashboard();
+    } catch (err) {
+      logDevError("Admin toggle story visibility", err);
+      onToast(getFriendlyError(err), "error");
+    }
+  }
+
   async function handleToggleHidePost(post) {
     try {
       const data = await toggleHideAdminPost(post.id);
@@ -284,7 +346,7 @@ export default function AdminPage({
       <section className="card" aria-label="Admin dashboard metrics">
         {statsLoading ? (
           <div className="admin-stats-grid" aria-busy="true">
-            {[1, 2, 3, 4, 5].map((i) => (
+            {[1, 2, 3, 4, 5, 6].map((i) => (
               <div key={i} className="stat-box">
                 <div className="skeleton skeleton-line shorter" />
               </div>
@@ -313,6 +375,10 @@ export default function AdminPage({
             <div className="stat-box">
               <span className="stat-value">{stats.postsLast7Days}</span>
               <span className="stat-label">Last 7 Days</span>
+            </div>
+            <div className="stat-box">
+              <span className="stat-value">{stats.activeStories ?? 0}</span>
+              <span className="stat-label">Active Stories</span>
             </div>
           </div>
         ) : null}
@@ -429,6 +495,15 @@ export default function AdminPage({
           onClick={() => setActiveTab("posts")}
         >
           Posts
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "stories"}
+          className={`segmented-btn ${activeTab === "stories" ? "active" : ""}`}
+          onClick={() => setActiveTab("stories")}
+        >
+          Stories
         </button>
         <button
           type="button"
@@ -711,6 +786,163 @@ export default function AdminPage({
             </div>
           )}
         </div>
+      ) : null}
+
+      {/* Stories Tab */}
+      {activeTab === "stories" ? (
+        storiesLoading ? (
+          <div className="card loading-panel">
+            <div className="spinner" aria-hidden="true" />
+            <p className="muted">Loading active stories...</p>
+          </div>
+        ) : storiesError ? (
+          <StatusCard error={storiesError} onRetry={loadStories} />
+        ) : adminStories.length === 0 ? (
+          <section className="card empty-state">
+            <h2 className="empty-title">No active stories</h2>
+            <p className="muted">Stories posted by students appear here for 24 hours.</p>
+          </section>
+        ) : (
+          <div className="feed-list">
+            {adminStories.map((story) => {
+              const isSelf = String(story.user?.id) === String(currentUser.id);
+              const tagText = formatStoryTag(story.tag);
+              return (
+                <article key={story.id} className="card admin-report-card">
+                  <div className="admin-story-row">
+                    {story.type === "image" && story.mediaUrl ? (
+                      <img
+                        src={resolveFileUrl(story.mediaUrl)}
+                        alt={story.caption || "Story preview"}
+                        className="admin-story-thumb"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <div
+                        className="admin-story-thumb admin-story-text-thumb"
+                        style={{ background: getStoryGradientCss(story.bg) }}
+                      >
+                        <span>{(story.text || "").slice(0, 42)}</span>
+                      </div>
+                    )}
+
+                    <div className="admin-story-meta">
+                      <div className="admin-card-head">
+                        <div>
+                          <h2 className="offline-item-title">
+                            {story.user?.name || "Unknown Student"}
+                          </h2>
+                          <p className="muted" style={{ margin: "2px 0 0", fontSize: "0.8rem" }}>
+                            {story.type === "image" ? "Image" : "Text"} ·{" "}
+                            {formatStoryTimeShort(story.createdAt)} ·{" "}
+                            {formatStoryTimeRemaining(story.expiresAt)} ·{" "}
+                            {story.viewersCount ?? 0} views
+                          </p>
+                        </div>
+                        <div className="admin-badges">
+                          {story.pendingReports > 0 ? (
+                            <span className="outbox-badge failed">
+                              {story.pendingReports}{" "}
+                              {story.pendingReports === 1 ? "report" : "reports"}
+                            </span>
+                          ) : null}
+                          {story.isHidden ? (
+                            <span className="outbox-badge pending">Hidden</span>
+                          ) : null}
+                          {story.user?.isBanned ? (
+                            <span className="outbox-badge failed">Banned</span>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {tagText ? (
+                        <div className="tags-row" style={{ margin: "6px 0 0" }}>
+                          <span className="tag-pill">{tagText}</span>
+                        </div>
+                      ) : null}
+
+                      {story.caption ? (
+                        <p className="muted" style={{ margin: "6px 0 0", fontSize: "0.84rem" }}>
+                          {story.caption}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {story.reports?.length > 0 ? (
+                    <div className="report-notes-box">
+                      {Object.entries(story.reasonCounts || {}).map(
+                        ([reason, count]) => (
+                          <span
+                            key={reason}
+                            className="tag-pill"
+                            style={{ marginRight: "6px" }}
+                          >
+                            {reason}: {count}
+                          </span>
+                        )
+                      )}
+                      {story.reports
+                        .filter((r) => r.note)
+                        .slice(0, 3)
+                        .map((r) => (
+                          <p key={r.id} className="muted" style={{ margin: "4px 0 0" }}>
+                            <strong>{r.reporter?.name}:</strong> {r.note}
+                          </p>
+                        ))}
+                    </div>
+                  ) : null}
+
+                  <div className="profile-action-row" style={{ marginTop: "12px" }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => handleToggleHideStory(story)}
+                    >
+                      {story.isHidden ? "Unhide" : "Hide"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost-danger btn-sm"
+                      onClick={() =>
+                        setConfirmAction({
+                          kind: "delete-story",
+                          storyId: story.id,
+                          title: "Delete story permanently?",
+                          message:
+                            "This cannot be undone. The story and its stored image will be permanently deleted.",
+                          confirmLabel: "Delete story",
+                        })
+                      }
+                    >
+                      Delete
+                    </button>
+                    {!isSelf ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={Boolean(story.user?.isBanned)}
+                        onClick={() =>
+                          setConfirmAction({
+                            kind: "ban-story-uploader",
+                            userId: story.user?.id,
+                            userName: story.user?.name || "this student",
+                            title: `Suspend ${story.user?.name}?`,
+                            message:
+                              "This user will be banned and all their stories will disappear from the feed.",
+                            confirmLabel: "Ban uploader",
+                          })
+                        }
+                      >
+                        {story.user?.isBanned ? "Uploader Banned" : "Ban uploader"}
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )
       ) : null}
 
       {/* Users Tab */}

@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import multer from "multer";
 import { isCloudinaryConfigured } from "./config/cloudinary.js";
 import { connectDB } from "./config/db.js";
+import { startStoryCleanupJob } from "./jobs/storyCleanup.js";
 import {
   apiLimiter,
   helmetMiddleware,
@@ -13,10 +14,13 @@ import {
 } from "./middleware/security.js";
 import { Post } from "./models/Post.js";
 import { Report } from "./models/Report.js";
+import { Story } from "./models/Story.js";
+import { StoryMediaCleanup } from "./models/StoryMediaCleanup.js";
 import adminRoutes from "./routes/admin.js";
 import authRoutes from "./routes/auth.js";
 import commentRoutes from "./routes/comments.js";
 import postRoutes from "./routes/posts.js";
+import storyRoutes from "./routes/stories.js";
 import userRoutes from "./routes/users.js";
 import { FRIENDLY_SERVER_ERROR } from "./utils/http.js";
 import { UPLOADS_DIR } from "./utils/storage.js";
@@ -111,6 +115,7 @@ app.use("/api", apiLimiter);
 app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/posts", postRoutes);
+app.use("/api/stories", storyRoutes);
 app.use("/api/comments", commentRoutes);
 app.use("/api/admin", adminRoutes);
 
@@ -142,14 +147,17 @@ app.use((err, req, res, _next) => {
   if (err instanceof multer.MulterError) {
     if (err.code === "LIMIT_FILE_SIZE") {
       const isAvatarRoute = req.originalUrl?.includes("/users/me");
+      const isStoryRoute = req.originalUrl?.includes("/stories");
       return res.status(400).json({
         message: isAvatarRoute
           ? "Avatar image is too large. Maximum allowed size is 2MB."
-          : "File is too large. Maximum allowed size is 10MB.",
+          : isStoryRoute
+            ? "Story image is too large. Maximum allowed size is 5MB."
+            : "File is too large. Maximum allowed size is 10MB.",
       });
     }
     return res.status(400).json({
-      message: "Please upload a supported file (max 10MB) and try again.",
+      message: "Please upload a supported file and try again.",
     });
   }
 
@@ -234,11 +242,15 @@ async function startServer() {
 
   const connected = await connectDB();
   if (connected) {
-    await Promise.all([Post.syncIndexes(), Report.syncIndexes()]).catch(
-      (err) => {
-        console.error("Failed to sync indexes:", err.message);
-      }
-    );
+    await Promise.all([
+      Post.syncIndexes(),
+      Report.syncIndexes(),
+      Story.syncIndexes(),
+      StoryMediaCleanup.syncIndexes(),
+    ]).catch((err) => {
+      console.error("Failed to sync indexes:", err.message);
+    });
+    startStoryCleanupJob();
   }
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server listening on http://0.0.0.0:${PORT}`);

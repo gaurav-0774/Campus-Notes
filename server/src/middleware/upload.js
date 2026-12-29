@@ -2,6 +2,7 @@ import multer from "multer";
 import path from "path";
 
 export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_STORY_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024; // 2 MB
 
 const IMAGE_MIME_TYPES = new Set([
@@ -98,6 +99,11 @@ export const verifyAvatarFileMime = verifyUploadedFileMime(
   "Invalid image content. Avatar must be a valid JPG, PNG, or WEBP image."
 );
 
+export const verifyStoryImageMime = verifyUploadedFileMime(
+  IMAGE_MIME_TYPES,
+  "Invalid image content. Story image must be a valid JPG, PNG, or WEBP image."
+);
+
 export const uploadMiddleware = multer({
   storage: multer.memoryStorage(),
   limits: {
@@ -130,6 +136,25 @@ export const avatarUploadMiddleware = multer({
 
     const error = new Error(
       "Avatar must be a JPG, PNG, or WEBP image."
+    );
+    error.status = 400;
+    return callback(error);
+  },
+});
+
+export const storyImageUploadMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_STORY_IMAGE_SIZE_BYTES,
+  },
+  fileFilter(_req, file, callback) {
+    const ext = path.extname(file.originalname || "").toLowerCase();
+    if (IMAGE_MIME_TYPES.has(file.mimetype) && IMAGE_EXTENSIONS.has(ext)) {
+      return callback(null, true);
+    }
+
+    const error = new Error(
+      "Story image must be a JPG, PNG, or WEBP image."
     );
     error.status = 400;
     return callback(error);

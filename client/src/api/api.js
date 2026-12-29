@@ -356,6 +356,102 @@ export function deleteComment(commentId) {
   });
 }
 
+// ---------- Stories Endpoints (never cached offline) ----------
+
+export function fetchStoriesFeed() {
+  return request("/stories/feed");
+}
+
+/**
+ * Creates an image or text story. Uses XHR when onProgress is passed so image
+ * uploads show real progress percentages.
+ */
+export function createStory(payload, { isFormData = false, onProgress } = {}) {
+  if (!isFormData || !onProgress) {
+    return request("/stories", {
+      method: "POST",
+      body: isFormData ? payload : JSON.stringify(payload),
+    });
+  }
+
+  if (!API_URL) {
+    return Promise.reject(new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE));
+  }
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_URL}/stories`);
+    xhr.timeout = REQUEST_TIMEOUT_MS;
+
+    const token = getStoredToken();
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(95, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        data = {};
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(100);
+        resolve(data);
+        return;
+      }
+
+      if (xhr.status === 401 && token) {
+        setStoredToken("");
+        setStoredUser(null);
+        emitAuthExpired(data?.message || "Please log in to continue.");
+      }
+
+      reject(new ApiError(data?.message || FRIENDLY_GENERIC_MESSAGE, xhr.status));
+    };
+
+    xhr.onerror = () => {
+      reject(new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE));
+    };
+
+    xhr.ontimeout = () => {
+      reject(new ApiUnreachableError(FRIENDLY_GENERIC_MESSAGE));
+    };
+
+    xhr.send(payload);
+  });
+}
+
+export function markStoryViewed(storyId) {
+  return request(`/stories/${encodeURIComponent(storyId)}/view`, {
+    method: "POST",
+  });
+}
+
+export function fetchStoryViewers(storyId) {
+  return request(`/stories/${encodeURIComponent(storyId)}/viewers`);
+}
+
+export function deleteStory(storyId) {
+  return request(`/stories/${encodeURIComponent(storyId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function reportStory(storyId, payload) {
+  return request(`/stories/${encodeURIComponent(storyId)}/report`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 // ---------- Admin Endpoints ----------
 
 export function fetchAdminStats() {
@@ -415,6 +511,22 @@ export function toggleRoleAdminUser(userId) {
 
 export function deleteAdminUser(userId) {
   return request(`/admin/users/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function fetchAdminStories() {
+  return request("/admin/stories");
+}
+
+export function toggleHideAdminStory(storyId) {
+  return request(`/admin/stories/${encodeURIComponent(storyId)}/hide`, {
+    method: "PATCH",
+  });
+}
+
+export function deleteAdminStory(storyId) {
+  return request(`/admin/stories/${encodeURIComponent(storyId)}`, {
     method: "DELETE",
   });
 }

@@ -56,7 +56,12 @@ export default function ReportModal({ target, onSubmit, onCancel }) {
     }
   }
 
-  const targetLabel = target.type === "comment" ? "Comment" : "Post";
+  const targetLabel =
+    target.type === "comment"
+      ? "Comment"
+      : target.type === "story"
+        ? "Story"
+        : "Post";
 
   return (
     <div
