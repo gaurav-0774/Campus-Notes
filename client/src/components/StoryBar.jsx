@@ -125,7 +125,7 @@ export default function StoryBar({
               }
             >
               <span className="story-avatar-inner">
-                <Avatar name={user.name} src={user.avatar} size="md" />
+                <Avatar name={user.name} src={user.avatar} size="fill" />
               </span>
             </button>
 
@@ -174,7 +174,7 @@ export default function StoryBar({
                   <Avatar
                     name={group.user?.name}
                     src={group.user?.avatar}
-                    size="md"
+                    size="fill"
                   />
                 </span>
               </button>

@@ -8,7 +8,7 @@ function getInitials(name = "") {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
-export default function Avatar({ name = "", src = "", size = "md" }) {
+export default function Avatar({ name = "", src = "", size = "md", className = "" }) {
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -16,20 +16,25 @@ export default function Avatar({ name = "", src = "", size = "md" }) {
   }, [src]);
 
   const resolvedSrc = src ? resolveFileUrl(src) : "";
+  const extraClass = className ? ` ${className}` : "";
 
   if (resolvedSrc && !imgFailed) {
     return (
       <img
         src={resolvedSrc}
         alt={name || "Student avatar"}
-        className={`avatar avatar-img avatar-${size}`}
+        className={`avatar avatar-img avatar-${size}${extraClass}`}
+        draggable={false}
         onError={() => setImgFailed(true)}
       />
     );
   }
 
   return (
-    <div className={`avatar avatar-${size}`} aria-hidden="true">
+    <div
+      className={`avatar avatar-initials avatar-${size}${extraClass}`}
+      aria-hidden="true"
+    >
       {getInitials(name)}
     </div>
   );
