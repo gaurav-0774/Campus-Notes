@@ -2653,7 +2653,7 @@ a {
 @keyframes storyFadeScaleIn {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: scale(0.97);
   }
   to {
     opacity: 1;
@@ -2661,21 +2661,30 @@ a {
   }
 }
 
-@keyframes storySlideInFromRight {
+@keyframes storyCrossfadeOut {
   from {
-    transform: translateX(100%);
+    opacity: 1;
   }
   to {
-    transform: translateX(0);
+    opacity: 0;
   }
 }
 
-@keyframes storySlideInFromLeft {
+@keyframes storyCrossfadeIn {
   from {
-    transform: translateX(-100%);
+    opacity: 0;
   }
   to {
-    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes storyTapHighlight {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 0;
   }
 }
 
@@ -2691,7 +2700,7 @@ a {
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
-  animation: storyFadeScaleIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: storyFadeScaleIn 0.18s ease-out forwards;
 }
 
 .story-viewer-stage {
@@ -2700,21 +2709,105 @@ a {
   max-width: 480px;
   height: 100dvh;
   background: #0f172a;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
   user-select: none;
+  transition: opacity 150ms ease-out;
+}
+
+.story-viewer-stage.story-reduced-fade-out {
+  opacity: 0;
+}
+
+.story-user-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
   will-change: transform;
 }
 
-.story-slide-in-from-right {
-  animation: storySlideInFromRight 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.story-user-panel {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
-.story-slide-in-from-left {
-  animation: storySlideInFromLeft 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.story-panel-prev {
+  transform: translateX(-100%);
+}
+
+.story-panel-current {
+  transform: translateX(0);
+}
+
+.story-panel-next {
+  transform: translateX(100%);
+}
+
+.story-panel-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #0f172a;
+}
+
+.story-crossfade-out {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  animation: storyCrossfadeOut 150ms ease-out forwards;
+}
+
+.story-active-layer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+}
+
+.story-active-layer.story-crossfade-in {
+  animation: storyCrossfadeIn 150ms ease-out forwards;
+}
+
+.story-tap-flash {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 4;
+  background: #fff;
+  pointer-events: none;
+  animation: storyTapHighlight 220ms ease-out forwards;
+}
+
+.story-tap-flash.left {
+  left: 0;
+  width: 35%;
+}
+
+.story-tap-flash.right {
+  right: 0;
+  width: 65%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .story-viewer-backdrop {
+    animation: storyCrossfadeIn 150ms ease-out forwards;
+  }
+  .story-user-track {
+    transform: none !important;
+    transition: none !important;
+  }
+  .story-crossfade-out,
+  .story-active-layer.story-crossfade-in,
+  .story-tap-flash {
+    animation-duration: 120ms;
+  }
 }
 
 .story-viewer-top {
@@ -2911,11 +3004,13 @@ a {
 .story-viewers-backdrop {
   z-index: 70;
   touch-action: auto;
+  animation: backdropFadeIn 150ms ease-out forwards;
 }
 
 .story-viewers-sheet {
   max-width: 480px;
   touch-action: pan-y;
+  animation: storyCrossfadeIn 150ms ease-out forwards;
 }
 
 .story-viewers-list {

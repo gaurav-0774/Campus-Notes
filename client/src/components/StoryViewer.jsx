@@ -10,10 +10,240 @@ import {
 import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
 
-const HOLD_THRESHOLD_MS = 160;
-const HORIZONTAL_SWIPE_LOCK_PX = 12;
-const SWIPE_USER_THRESHOLD_PX = 70;
-const SLIDE_ANIMATION_MS = 220;
+const HOLD_THRESHOLD_MS = 180;
+const HORIZONTAL_SWIPE_LOCK_PX = 10;
+const SWIPE_DISTANCE_RATIO = 0.25; // 25% of viewer width
+const SWIPE_FLICK_VELOCITY = 0.45; // px/ms
+const SWIPE_FLICK_MIN_PX = 28;
+const SLIDE_MS = 300;
+const CROSSFADE_MS = 150;
+const TAP_FLASH_MS = 220;
+const REDUCED_MOTION_FADE_MS = 150;
+
+function usePrefersReducedMotion() {
+  const [reduced, setReduced] = useState(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true
+      : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    if (!mq) return undefined;
+    const onChange = (event) => setReduced(Boolean(event.matches));
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  return reduced;
+}
+
+function StoryPanel({
+  group,
+  story,
+  storyIdx,
+  progress, // 0..1 for active story
+  isActivePanel,
+  imageReady,
+  imageError,
+  imgRef,
+  onImageLoad,
+  onImageError,
+  isOwn,
+  menuOpen,
+  menuRef,
+  onToggleMenu,
+  onDeleteStory,
+  onReportStory,
+  onClose,
+  onOpenViewers,
+}) {
+  if (!group || !story) return null;
+
+  const mediaUrl = story.type === "image" ? resolveFileUrl(story.mediaUrl) : "";
+  const tagText = formatStoryTag(story.tag);
+
+  return (
+    <div
+      className="story-panel-inner"
+      data-story-user={group.user?.name || ""}
+      data-story-id={story.id}
+    >
+      {/* Top progress bars & header */}
+      <div className="story-viewer-top">
+        <div className="story-progress-row" aria-label="Story progress">
+          {group.stories.map((item, idx) => {
+            const fillWidth =
+              idx < storyIdx
+                ? 100
+                : idx === storyIdx
+                  ? Math.round(progress * 1000) / 10
+                  : 0;
+            return (
+              <div key={item.id} className="story-progress-track">
+                <div
+                  className="story-progress-fill"
+                  style={{ width: `${fillWidth}%` }}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        <header
+          className="story-viewer-header"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+        >
+          <div className="story-viewer-author">
+            <Avatar
+              name={group.user?.name}
+              src={group.user?.avatar}
+              size="sm"
+            />
+            <div className="story-viewer-author-meta">
+              <span className="story-viewer-name">{group.user?.name}</span>
+              <span className="story-viewer-time">
+                {formatStoryTimeShort(story.createdAt)}
+              </span>
+            </div>
+          </div>
+
+          {isActivePanel ? (
+            <div className="story-viewer-actions">
+              <div className="menu-wrapper" ref={menuRef}>
+                <button
+                  type="button"
+                  className="story-icon-btn"
+                  aria-label="Story options"
+                  aria-expanded={menuOpen}
+                  onClick={onToggleMenu}
+                >
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                    <circle cx="12" cy="5" r="2" />
+                    <circle cx="12" cy="12" r="2" />
+                    <circle cx="12" cy="19" r="2" />
+                  </svg>
+                </button>
+
+                {menuOpen ? (
+                  <div className="post-menu-dropdown story-menu-dropdown" role="menu">
+                    {isOwn ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="post-menu-item danger"
+                        onClick={() => {
+                          onToggleMenu(false);
+                          onDeleteStory?.(story);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="post-menu-item danger"
+                        onClick={() => {
+                          onToggleMenu(false);
+                          onReportStory?.(story);
+                        }}
+                      >
+                        Report
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                className="story-icon-btn"
+                aria-label="Close story viewer"
+                onClick={onClose}
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+        </header>
+      </div>
+
+      {/* Main story content */}
+      <div
+        className="story-viewer-content"
+        style={
+          story.type === "text"
+            ? { background: getStoryGradientCss(story.bg) }
+            : undefined
+        }
+      >
+        {story.type === "image" ? (
+          <>
+            {isActivePanel && !imageReady && !imageError ? (
+              <div className="story-media-loading" aria-live="polite">
+                <div className="spinner" aria-hidden="true" />
+              </div>
+            ) : null}
+            {isActivePanel && imageError ? (
+              <div className="story-media-error">
+                <p>Couldn&apos;t load this story image.</p>
+              </div>
+            ) : (
+              <img
+                ref={isActivePanel ? imgRef : undefined}
+                key={story.id}
+                src={mediaUrl}
+                alt={story.caption || `${group.user?.name}'s story`}
+                className={`story-viewer-image ${
+                  !isActivePanel || imageReady ? "visible" : ""
+                }`}
+                draggable={false}
+                onLoad={isActivePanel ? onImageLoad : undefined}
+                onError={isActivePanel ? onImageError : undefined}
+              />
+            )}
+          </>
+        ) : (
+          <div className="story-viewer-text-wrap">
+            <p className="story-viewer-text">{story.text}</p>
+          </div>
+        )}
+
+        {tagText || story.caption ? (
+          <div className="story-viewer-overlay">
+            {tagText ? <span className="story-tag-chip">{tagText}</span> : null}
+            {story.caption ? (
+              <p className="story-viewer-caption">{story.caption}</p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Footer for owner's "Seen by N" */}
+      {isActivePanel && isOwn ? (
+        <footer
+          className="story-viewer-footer"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="story-seen-btn"
+            onClick={onOpenViewers}
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span>Seen by {story.viewersCount ?? 0}</span>
+          </button>
+        </footer>
+      ) : null}
+    </div>
+  );
+}
 
 export default function StoryViewer({
   groups = [],
@@ -30,16 +260,22 @@ export default function StoryViewer({
   onReportStory,
   onViewersSheetChange,
 }) {
+  const prefersReducedMotion = usePrefersReducedMotion();
+
   const [progress, setProgress] = useState(0); // 0..1
   const [isHolding, setIsHolding] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [imageReady, setImageReady] = useState(false);
   const [imageError, setImageError] = useState(false);
 
-  // Horizontal user-switch gesture & slide transition state (no vertical gestures).
+  // Horizontal dual-panel drag & slide state (no vertical gestures).
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [transitionAnim, setTransitionAnim] = useState(null); // { dir: "left" | "right", phase: "out" | "in" } | null
+  const [slideState, setSlideState] = useState(null); // { kind: "user", dir: "next" | "prev" | "snap", targetGroupIdx, targetStoryIdx } | { kind: "fade" } | null
+  const [crossfadePrev, setCrossfadePrev] = useState(null); // outgoing story during 150ms same-user crossfade
+  const [incomingStoryFade, setIncomingStoryFade] = useState(false);
+  const [reducedFadeOut, setReducedFadeOut] = useState(false);
+  const [tapFlash, setTapFlash] = useState(null); // { side: "left" | "right", key: number } | null
 
   const [viewersOpen, setViewersOpen] = useState(false);
   const [viewers, setViewers] = useState([]);
@@ -50,14 +286,17 @@ export default function StoryViewer({
   const lastFrameRef = useRef(null);
   const rafRef = useRef(null);
   const holdTimerRef = useRef(null);
-  const slideTimerRef = useRef(null);
+  const transitionTimerRef = useRef(null);
+  const flashTimerRef = useRef(null);
   const pointerStateRef = useRef(null);
+  const isTransitioningRef = useRef(false);
   const touchStartRef = useRef(null);
   const stageRef = useRef(null);
   const menuRef = useRef(null);
   const imgRef = useRef(null);
   const markedSeenIdsRef = useRef(new Set());
   const viewersReqRef = useRef(0);
+  const flashSeqRef = useRef(0);
 
   const currentGroup = open ? groups[groupIndex] || null : null;
   const currentStory = currentGroup?.stories?.[storyIndex] || null;
@@ -67,7 +306,24 @@ export default function StoryViewer({
       String(currentUser.id) === String(currentStory.user.id)
   );
 
-  // Inform parent so Android back button can close the viewers sheet or menu first.
+  // Neighbor groups for dual-panel drag & boundary tap slides.
+  const nextGroup = open && groupIndex + 1 < groups.length ? groups[groupIndex + 1] : null;
+  const prevGroup = open && groupIndex > 0 ? groups[groupIndex - 1] : null;
+
+  // Determine exact target story for neighbor panels depending on swipe vs boundary tap.
+  const nextTargetStoryIdx =
+    slideState?.kind === "user" && slideState.dir === "next"
+      ? slideState.targetStoryIdx
+      : 0;
+  const prevTargetStoryIdx =
+    slideState?.kind === "user" && slideState.dir === "prev"
+      ? slideState.targetStoryIdx
+      : Math.max(0, (prevGroup?.stories?.length || 1) - 1);
+
+  const nextStoryObj = nextGroup?.stories?.[nextTargetStoryIdx] || null;
+  const prevStoryObj = prevGroup?.stories?.[prevTargetStoryIdx] || null;
+
+  // Expose overlay state so Android back closes viewers sheet / menu first, then viewer.
   useEffect(() => {
     onViewersSheetChange?.(viewersOpen || menuOpen, () => {
       if (viewersOpen) {
@@ -82,86 +338,198 @@ export default function StoryViewer({
     });
   }, [viewersOpen, menuOpen, onViewersSheetChange]);
 
-  const animateToGroup = useCallback(
-    (targetGroupIdx, targetStoryIdx, direction) => {
-      if (slideTimerRef.current) {
-        clearTimeout(slideTimerRef.current);
-        slideTimerRef.current = null;
-      }
+  const triggerTapFlash = useCallback((side) => {
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
+    const key = ++flashSeqRef.current;
+    setTapFlash({ side, key });
+    flashTimerRef.current = setTimeout(() => {
+      setTapFlash((prev) => (prev?.key === key ? null : prev));
+      flashTimerRef.current = null;
+    }, TAP_FLASH_MS);
+  }, []);
+
+  const clearTransitionTimers = useCallback(() => {
+    if (transitionTimerRef.current) {
+      clearTimeout(transitionTimerRef.current);
+      transitionTimerRef.current = null;
+    }
+  }, []);
+
+  const finishUserSwitch = useCallback(
+    (targetGroupIdx, targetStoryIdx) => {
+      clearTransitionTimers();
       setDragX(0);
       setIsDragging(false);
-      setTransitionAnim({ dir: direction, phase: "out" });
-
-      slideTimerRef.current = setTimeout(() => {
-        onNavigate(targetGroupIdx, targetStoryIdx);
-        setTransitionAnim({ dir: direction, phase: "in" });
-        slideTimerRef.current = setTimeout(() => {
-          setTransitionAnim(null);
-          slideTimerRef.current = null;
-        }, SLIDE_ANIMATION_MS);
-      }, SLIDE_ANIMATION_MS);
+      setSlideState(null);
+      setReducedFadeOut(false);
+      elapsedRef.current = 0;
+      lastFrameRef.current = null;
+      setProgress(0);
+      onNavigate(targetGroupIdx, targetStoryIdx);
+      isTransitioningRef.current = false;
     },
-    [onNavigate]
+    [clearTransitionTimers, onNavigate]
   );
 
-  const goNextUser = useCallback(() => {
-    if (transitionAnim) return;
-    if (groupIndex + 1 < groups.length) {
-      const nextGroup = groups[groupIndex + 1];
-      const firstUnseenIdx = nextGroup?.stories?.findIndex((s) => !s.seen) ?? -1;
-      animateToGroup(groupIndex + 1, firstUnseenIdx >= 0 ? firstUnseenIdx : 0, "left");
-    } else {
-      setDragX(0);
+  const startUserTransition = useCallback(
+    (targetGroupIdx, targetStoryIdx, direction) => {
+      if (isTransitioningRef.current) return;
+      isTransitioningRef.current = true;
+      setMenuOpen(false);
+      setIsHolding(false);
       setIsDragging(false);
-    }
-  }, [animateToGroup, groupIndex, groups, transitionAnim]);
+      clearTransitionTimers();
 
-  const goPrevUser = useCallback(() => {
-    if (transitionAnim) return;
-    if (groupIndex > 0) {
-      const prevGroup = groups[groupIndex - 1];
-      const firstUnseenIdx = prevGroup?.stories?.findIndex((s) => !s.seen) ?? -1;
-      animateToGroup(groupIndex - 1, firstUnseenIdx >= 0 ? firstUnseenIdx : 0, "right");
-    } else {
-      setDragX(0);
+      if (prefersReducedMotion) {
+        setReducedFadeOut(true);
+        setSlideState({
+          kind: "fade",
+          dir: direction,
+          targetGroupIdx,
+          targetStoryIdx,
+        });
+        transitionTimerRef.current = setTimeout(() => {
+          finishUserSwitch(targetGroupIdx, targetStoryIdx);
+        }, REDUCED_MOTION_FADE_MS);
+        return;
+      }
+
+      setSlideState({
+        kind: "user",
+        dir: direction,
+        targetGroupIdx,
+        targetStoryIdx,
+      });
+      transitionTimerRef.current = setTimeout(() => {
+        finishUserSwitch(targetGroupIdx, targetStoryIdx);
+      }, SLIDE_MS);
+    },
+    [clearTransitionTimers, finishUserSwitch, prefersReducedMotion]
+  );
+
+  const snapBackToCurrent = useCallback(
+    (lastDx = 0) => {
+      if (isTransitioningRef.current) return;
+      isTransitioningRef.current = true;
+      const snapSide = lastDx > 0 ? "prev" : lastDx < 0 ? "next" : "none";
       setIsDragging(false);
-    }
-  }, [animateToGroup, groupIndex, groups, transitionAnim]);
+      setDragX(0);
+      setSlideState({ kind: "user", dir: "snap", snapSide });
+      clearTransitionTimers();
+      transitionTimerRef.current = setTimeout(() => {
+        setSlideState(null);
+        isTransitioningRef.current = false;
+        transitionTimerRef.current = null;
+      }, prefersReducedMotion ? 1 : SLIDE_MS);
+    },
+    [clearTransitionTimers, prefersReducedMotion]
+  );
 
+  const crossfadeToSameUserStory = useCallback(
+    (nextStoryIdx) => {
+      if (isTransitioningRef.current || !currentGroup || !currentStory) return;
+      isTransitioningRef.current = true;
+      setMenuOpen(false);
+      setIsHolding(false);
+      clearTransitionTimers();
+
+      const outgoing = { group: currentGroup, story: currentStory, storyIdx: storyIndex };
+      setCrossfadePrev(outgoing);
+      setIncomingStoryFade(true);
+      elapsedRef.current = 0;
+      lastFrameRef.current = null;
+      setProgress(0);
+      onNavigate(groupIndex, nextStoryIdx);
+
+      transitionTimerRef.current = setTimeout(() => {
+        setCrossfadePrev(null);
+        setIncomingStoryFade(false);
+        isTransitioningRef.current = false;
+        transitionTimerRef.current = null;
+      }, CROSSFADE_MS);
+    },
+    [clearTransitionTimers, currentGroup, currentStory, groupIndex, onNavigate, storyIndex]
+  );
+
+  const restartCurrentStory = useCallback(() => {
+    elapsedRef.current = 0;
+    lastFrameRef.current = null;
+    setProgress(0);
+  }, []);
+
+  // Next story (tap right 65% or 5s auto-advance).
   const goNext = useCallback(() => {
-    if (transitionAnim) return;
+    if (isTransitioningRef.current) return;
     if (!currentGroup) {
       onClose();
       return;
     }
     if (storyIndex + 1 < currentGroup.stories.length) {
-      onNavigate(groupIndex, storyIndex + 1);
+      crossfadeToSameUserStory(storyIndex + 1);
       return;
     }
     if (groupIndex + 1 < groups.length) {
-      const nextGroup = groups[groupIndex + 1];
-      const firstUnseenIdx = nextGroup?.stories?.findIndex((s) => !s.seen) ?? -1;
-      animateToGroup(groupIndex + 1, firstUnseenIdx >= 0 ? firstUnseenIdx : 0, "left");
+      // Right tap on last story of a user -> next user's FIRST story.
+      startUserTransition(groupIndex + 1, 0, "next");
       return;
     }
+    // Very last story of the last user -> close viewer.
     onClose();
-  }, [animateToGroup, currentGroup, groupIndex, groups, onClose, onNavigate, storyIndex, transitionAnim]);
+  }, [
+    crossfadeToSameUserStory,
+    currentGroup,
+    groupIndex,
+    groups.length,
+    onClose,
+    startUserTransition,
+    storyIndex,
+  ]);
 
+  // Previous story (tap left 35%).
   const goPrev = useCallback(() => {
-    if (transitionAnim) return;
+    if (isTransitioningRef.current) return;
     if (storyIndex > 0) {
-      onNavigate(groupIndex, storyIndex - 1);
+      crossfadeToSameUserStory(storyIndex - 1);
       return;
     }
     if (groupIndex > 0) {
-      const prevGroup = groups[groupIndex - 1];
-      const lastIdx = Math.max(0, (prevGroup?.stories?.length || 1) - 1);
-      animateToGroup(groupIndex - 1, lastIdx, "right");
+      // Left tap on first story of a user -> previous user's LAST story.
+      const prevLen = groups[groupIndex - 1]?.stories?.length || 1;
+      startUserTransition(groupIndex - 1, Math.max(0, prevLen - 1), "prev");
       return;
     }
-    elapsedRef.current = 0;
-    setProgress(0);
-  }, [animateToGroup, groupIndex, groups, onNavigate, storyIndex, transitionAnim]);
+    // Very first story + left tap -> restart (do NOT close).
+    restartCurrentStory();
+  }, [
+    crossfadeToSameUserStory,
+    groupIndex,
+    groups,
+    restartCurrentStory,
+    startUserTransition,
+    storyIndex,
+  ]);
+
+  // Swipe left = next user (starts at first story).
+  const swipeNextUser = useCallback(() => {
+    if (groupIndex + 1 < groups.length) {
+      startUserTransition(groupIndex + 1, 0, "next");
+    } else {
+      snapBackToCurrent();
+    }
+  }, [groupIndex, groups.length, snapBackToCurrent, startUserTransition]);
+
+  // Swipe right = previous user (lands on previous user's last story).
+  const swipePrevUser = useCallback(() => {
+    if (groupIndex > 0) {
+      const prevLen = groups[groupIndex - 1]?.stories?.length || 1;
+      startUserTransition(groupIndex - 1, Math.max(0, prevLen - 1), "prev");
+    } else {
+      snapBackToCurrent();
+    }
+  }, [groupIndex, groups, snapBackToCurrent, startUserTransition]);
 
   // Reset per-story playback and image state when active story changes.
   useEffect(() => {
@@ -178,30 +546,36 @@ export default function StoryViewer({
   useEffect(() => {
     if (!open) {
       markedSeenIdsRef.current.clear();
+      clearTransitionTimers();
+      if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      isTransitioningRef.current = false;
+      pointerStateRef.current = null;
       setMenuOpen(false);
       setViewersOpen(false);
       setIsHolding(false);
       setDragX(0);
       setIsDragging(false);
-      setTransitionAnim(null);
-      if (slideTimerRef.current) {
-        clearTimeout(slideTimerRef.current);
-        slideTimerRef.current = null;
-      }
+      setSlideState(null);
+      setCrossfadePrev(null);
+      setIncomingStoryFade(false);
+      setReducedFadeOut(false);
+      setTapFlash(null);
     }
-  }, [open]);
+  }, [clearTransitionTimers, open]);
 
-  // Mark text stories seen immediately when displayed.
+  // Mark text stories seen ONLY when actually displayed & settled (not mid-transition).
+  const isSettled = !slideState && !reducedFadeOut;
   useEffect(() => {
-    if (!open || !currentStory || currentStory.type !== "text") return;
+    if (!open || !isSettled || !currentStory || currentStory.type !== "text") return;
     if (markedSeenIdsRef.current.has(currentStory.id)) return;
     markedSeenIdsRef.current.add(currentStory.id);
     onStoryDisplayed?.(currentStory);
-  }, [open, currentStory, onStoryDisplayed]);
+  }, [open, isSettled, currentStory, onStoryDisplayed]);
 
-  // Handle preloaded/instant-cached images where complete is already true on mount.
+  // Handle instant/preloaded cached images where complete is already true.
   useEffect(() => {
-    if (!open || !currentStory || currentStory.type !== "image") return;
+    if (!open || !isSettled || !currentStory || currentStory.type !== "image") return;
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
       setImageReady(true);
@@ -210,24 +584,34 @@ export default function StoryViewer({
         onStoryDisplayed?.(currentStory);
       }
     }
-  }, [open, currentStory, onStoryDisplayed]);
+  }, [open, isSettled, currentStory, onStoryDisplayed]);
 
-  // Preload the next story image (same user or first image of next user).
+  // Preload next story (same user), next user's first story, and previous user's last story.
   useEffect(() => {
     if (!open || !currentGroup) return;
-    let nextStory = null;
-    if (storyIndex + 1 < currentGroup.stories.length) {
-      nextStory = currentGroup.stories[storyIndex + 1];
-    } else if (groupIndex + 1 < groups.length) {
-      nextStory = groups[groupIndex + 1]?.stories?.[0] || null;
+    const urls = new Set();
+    const sameUserNext = currentGroup.stories?.[storyIndex + 1];
+    const sameUserPrev = storyIndex > 0 ? currentGroup.stories?.[storyIndex - 1] : null;
+    if (sameUserNext?.type === "image" && sameUserNext.mediaUrl) {
+      urls.add(resolveFileUrl(sameUserNext.mediaUrl));
     }
-    if (nextStory?.type === "image" && nextStory.mediaUrl) {
+    if (sameUserPrev?.type === "image" && sameUserPrev.mediaUrl) {
+      urls.add(resolveFileUrl(sameUserPrev.mediaUrl));
+    }
+    if (nextGroup?.stories?.[0]?.type === "image" && nextGroup.stories[0].mediaUrl) {
+      urls.add(resolveFileUrl(nextGroup.stories[0].mediaUrl));
+    }
+    const prevLast = prevGroup?.stories?.[prevGroup.stories.length - 1];
+    if (prevLast?.type === "image" && prevLast.mediaUrl) {
+      urls.add(resolveFileUrl(prevLast.mediaUrl));
+    }
+    for (const url of urls) {
       const preload = new Image();
-      preload.src = resolveFileUrl(nextStory.mediaUrl);
+      preload.src = url;
     }
-  }, [open, currentGroup, groupIndex, groups, storyIndex]);
+  }, [open, currentGroup, nextGroup, prevGroup, storyIndex]);
 
-  // Lock background page scroll (html + body) while viewer is open & handle Escape/Arrow keys.
+  // Lock background page scroll (html + body) while viewer is open & handle Escape / Arrow keys.
   useEffect(() => {
     if (!open) return undefined;
     const prevHtmlOverflow = document.documentElement.style.overflow;
@@ -250,8 +634,10 @@ export default function StoryViewer({
           onClose();
         }
       } else if (event.key === "ArrowRight" && !viewersOpen && !menuOpen) {
+        triggerTapFlash("right");
         goNext();
       } else if (event.key === "ArrowLeft" && !viewersOpen && !menuOpen) {
+        triggerTapFlash("left");
         goPrev();
       }
     }
@@ -264,9 +650,9 @@ export default function StoryViewer({
       document.body.style.overscrollBehavior = prevBodyOverscroll;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, modalOpenAbove, viewersOpen, menuOpen, onClose, goNext, goPrev]);
+  }, [open, modalOpenAbove, viewersOpen, menuOpen, onClose, goNext, goPrev, triggerTapFlash]);
 
-  // Prevent browser horizontal back-swipe / pull-to-refresh on the story stage.
+  // Block browser horizontal back-swipe / pull-to-refresh inside viewer (allow viewers sheet scroll).
   useEffect(() => {
     if (!open) return undefined;
     const stageEl = stageRef.current;
@@ -286,7 +672,7 @@ export default function StoryViewer({
       if (!start || !touch) return;
       const dx = Math.abs(touch.clientX - start.x);
       const dy = Math.abs(touch.clientY - start.y);
-      if (dx > 6 || dy > 6) {
+      if (dx > 5 || dy > 5) {
         event.preventDefault();
       }
     }
@@ -325,7 +711,8 @@ export default function StoryViewer({
     !currentStory ||
     isHolding ||
     isDragging ||
-    Boolean(transitionAnim) ||
+    Boolean(slideState) ||
+    Boolean(crossfadePrev) ||
     menuOpen ||
     viewersOpen ||
     modalOpenAbove ||
@@ -373,7 +760,8 @@ export default function StoryViewer({
   useEffect(() => {
     return () => {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-      if (slideTimerRef.current) clearTimeout(slideTimerRef.current);
+      if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     };
   }, []);
 
@@ -404,10 +792,17 @@ export default function StoryViewer({
   }
 
   function handleStagePointerDown(event) {
-    if (viewersOpen || modalOpenAbove || transitionAnim) return;
-    if (event.target.closest("button, .story-menu-dropdown, .story-viewers-sheet")) {
+    if (viewersOpen || modalOpenAbove || isTransitioningRef.current) return;
+    // Ignore secondary touches during multi-touch.
+    if (pointerStateRef.current) return;
+    if (
+      event.target.closest(
+        "button, a, input, [role='menu'], .story-viewer-header, .story-viewer-footer, .story-menu-dropdown, .story-viewers-sheet"
+      )
+    ) {
       return;
     }
+
     pointerStateRef.current = {
       id: event.pointerId,
       startX: event.clientX,
@@ -421,7 +816,7 @@ export default function StoryViewer({
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
     } catch {
-      // Ignore synthetic pointer events without active capture support.
+      // Ignore synthetic events without active pointer capture support.
     }
 
     if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
@@ -440,7 +835,7 @@ export default function StoryViewer({
     const dx = event.clientX - state.startX;
     const dy = event.clientY - state.startY;
 
-    // Only recognize horizontal swipes; ignore vertical drags completely.
+    // Only recognize horizontal drags; zero vertical movement.
     if (
       !state.swipingX &&
       Math.abs(dx) > HORIZONTAL_SWIPE_LOCK_PX &&
@@ -455,12 +850,14 @@ export default function StoryViewer({
       setIsDragging(true);
     }
 
-    if (state.swipingX) {
+    if (state.swipingX && !prefersReducedMotion) {
       const atStartEdge = groupIndex === 0 && dx > 0;
       const atEndEdge = groupIndex + 1 >= groups.length && dx < 0;
       const nextDragX = atStartEdge || atEndEdge ? dx * 0.25 : dx;
       state.dragX = nextDragX;
       setDragX(nextDragX);
+    } else if (state.swipingX) {
+      state.dragX = dx;
     }
   }
 
@@ -473,29 +870,48 @@ export default function StoryViewer({
       holdTimerRef.current = null;
     }
 
-    const wasSwipingX = state.swipingX;
+    const durationMs = Math.max(16, Date.now() - state.startTime);
     const rawDx = event.clientX - state.startX;
-    const wasHeld = state.held || Date.now() - state.startTime >= HOLD_THRESHOLD_MS;
     const absDx = Math.abs(rawDx);
     const absDy = Math.abs(event.clientY - state.startY);
+    const velocityX = rawDx / durationMs;
+    const wasSwipingX = state.swipingX;
+    const wasHeld = state.held || durationMs >= HOLD_THRESHOLD_MS;
     const rect = event.currentTarget.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
     const tapX = event.clientX - rect.left;
 
     pointerStateRef.current = null;
     setIsHolding(false);
-    setIsDragging(false);
 
-    if (wasSwipingX) {
-      if (rawDx <= -SWIPE_USER_THRESHOLD_PX && groupIndex + 1 < groups.length) {
-        goNextUser();
-      } else if (rawDx >= SWIPE_USER_THRESHOLD_PX && groupIndex > 0) {
-        goPrevUser();
+    if (event.type === "pointercancel") {
+      if (wasSwipingX) {
+        snapBackToCurrent(rawDx);
       } else {
+        setIsDragging(false);
         setDragX(0);
       }
       return;
     }
 
+    if (wasSwipingX) {
+      const passedDistance = absDx >= width * SWIPE_DISTANCE_RATIO;
+      const passedFlick =
+        Math.abs(velocityX) >= SWIPE_FLICK_VELOCITY && absDx >= SWIPE_FLICK_MIN_PX;
+
+      if (passedDistance || passedFlick) {
+        if (rawDx < 0) {
+          swipeNextUser();
+        } else {
+          swipePrevUser();
+        }
+      } else {
+        snapBackToCurrent(rawDx);
+      }
+      return;
+    }
+
+    setIsDragging(false);
     setDragX(0);
 
     if (menuOpen) {
@@ -503,44 +919,63 @@ export default function StoryViewer({
       return;
     }
 
-    if (!wasHeld && absDx < 16 && absDy < 16) {
-      if (tapX < rect.width * 0.35) {
-        goPrev();
-      } else {
-        goNext();
-      }
+    // Long hold must NEVER trigger a tap.
+    if (wasHeld || absDx >= 14 || absDy >= 14 || isTransitioningRef.current) {
+      return;
+    }
+
+    // Left 35% = previous story; Right 65% = next story.
+    if (tapX < width * 0.35) {
+      triggerTapFlash("left");
+      goPrev();
+    } else {
+      triggerTapFlash("right");
+      goNext();
     }
   }
 
   if (!open || !currentGroup || !currentStory) return null;
 
-  const mediaUrl =
-    currentStory.type === "image" ? resolveFileUrl(currentStory.mediaUrl) : "";
-  const tagText = formatStoryTag(currentStory.tag);
+  // Dual-panel track transform (strictly translateX, zero layout changes).
+  let trackTransform = "translateX(0px)";
+  let trackTransition = "none";
 
-  let stageClassName = "story-viewer-stage";
-  if (transitionAnim?.phase === "in") {
-    stageClassName +=
-      transitionAnim.dir === "left"
-        ? " story-slide-in-from-right"
-        : " story-slide-in-from-left";
-  }
-
-  let stageInlineStyle;
-  if (transitionAnim?.phase === "out") {
-    const outX = transitionAnim.dir === "left" ? "-100%" : "100%";
-    stageInlineStyle = {
-      transform: `translateX(${outX})`,
-      transition: `transform ${SLIDE_ANIMATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-    };
+  if (slideState?.kind === "user") {
+    trackTransition = `transform ${SLIDE_MS}ms ease-out`;
+    if (slideState.dir === "next") {
+      trackTransform = "translateX(-100%)";
+    } else if (slideState.dir === "prev") {
+      trackTransform = "translateX(100%)";
+    } else {
+      trackTransform = "translateX(0px)";
+    }
   } else if (isDragging || dragX !== 0) {
-    stageInlineStyle = {
-      transform: `translateX(${dragX}px)`,
-      transition: isDragging
-        ? "none"
-        : "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)",
-    };
+    trackTransition = "none";
+    trackTransform = `translateX(${dragX}px)`;
   }
+
+  const showPrevPanel =
+    Boolean(prevGroup && prevStoryObj) &&
+    !prefersReducedMotion &&
+    ((isDragging && dragX > 0) ||
+      (slideState?.kind === "user" &&
+        (slideState.dir === "prev" ||
+          (slideState.dir === "snap" && slideState.snapSide === "prev"))));
+  const showNextPanel =
+    Boolean(nextGroup && nextStoryObj) &&
+    !prefersReducedMotion &&
+    ((isDragging && dragX < 0) ||
+      (slideState?.kind === "user" &&
+        (slideState.dir === "next" ||
+          (slideState.dir === "snap" && slideState.snapSide === "next"))));
+
+  const handleActiveImageLoad = () => {
+    setImageReady(true);
+    if (isSettled && !markedSeenIdsRef.current.has(currentStory.id)) {
+      markedSeenIdsRef.current.add(currentStory.id);
+      onStoryDisplayed?.(currentStory);
+    }
+  };
 
   return (
     <div
@@ -551,187 +986,110 @@ export default function StoryViewer({
     >
       <div
         ref={stageRef}
-        className={stageClassName}
-        style={stageInlineStyle}
+        className={`story-viewer-stage ${
+          reducedFadeOut ? "story-reduced-fade-out" : ""
+        }`}
         onPointerDown={handleStagePointerDown}
         onPointerMove={handleStagePointerMove}
         onPointerUp={handleStagePointerEnd}
         onPointerCancel={handleStagePointerEnd}
       >
-        {/* Top progress bars & header */}
-        <div className="story-viewer-top">
-          <div className="story-progress-row" aria-label="Story progress">
-            {currentGroup.stories.map((item, idx) => {
-              const fillWidth =
-                idx < storyIndex
-                  ? 100
-                  : idx === storyIndex
-                    ? Math.round(progress * 1000) / 10
-                    : 0;
-              return (
-                <div key={item.id} className="story-progress-track">
-                  <div
-                    className="story-progress-fill"
-                    style={{ width: `${fillWidth}%` }}
-                  />
-                </div>
-              );
-            })}
+        {/* Horizontal translateX track holding active + neighbor user panels */}
+        <div
+          className="story-user-track"
+          style={{
+            transform: trackTransform,
+            transition: trackTransition,
+          }}
+        >
+          {showPrevPanel ? (
+            <div className="story-user-panel story-panel-prev" aria-hidden="true">
+              <StoryPanel
+                group={prevGroup}
+                story={prevStoryObj}
+                storyIdx={prevTargetStoryIdx}
+                progress={0}
+                isActivePanel={false}
+                imageReady
+                imageError={false}
+              />
+            </div>
+          ) : null}
+
+          <div className="story-user-panel story-panel-current">
+            {/* Outgoing story layer during 150ms same-user crossfade */}
+            {crossfadePrev ? (
+              <div className="story-crossfade-out" aria-hidden="true">
+                <StoryPanel
+                  group={crossfadePrev.group}
+                  story={crossfadePrev.story}
+                  storyIdx={crossfadePrev.storyIdx}
+                  progress={0}
+                  isActivePanel={false}
+                  imageReady
+                  imageError={false}
+                />
+              </div>
+            ) : null}
+
+            <div
+              className={`story-active-layer ${
+                incomingStoryFade ? "story-crossfade-in" : ""
+              }`}
+            >
+              <StoryPanel
+                group={currentGroup}
+                story={currentStory}
+                storyIdx={storyIndex}
+                progress={progress}
+                isActivePanel
+                imageReady={imageReady}
+                imageError={imageError}
+                imgRef={imgRef}
+                onImageLoad={handleActiveImageLoad}
+                onImageError={() => {
+                  setImageError(true);
+                  setImageReady(false);
+                }}
+                isOwn={isOwn}
+                menuOpen={menuOpen}
+                menuRef={menuRef}
+                onToggleMenu={(val) =>
+                  setMenuOpen((prev) => (typeof val === "boolean" ? val : !prev))
+                }
+                onDeleteStory={onDeleteStory}
+                onReportStory={onReportStory}
+                onClose={onClose}
+                onOpenViewers={handleOpenViewers}
+              />
+            </div>
           </div>
 
-          <header className="story-viewer-header">
-            <div className="story-viewer-author">
-              <Avatar
-                name={currentGroup.user?.name}
-                src={currentGroup.user?.avatar}
-                size="sm"
+          {showNextPanel ? (
+            <div className="story-user-panel story-panel-next" aria-hidden="true">
+              <StoryPanel
+                group={nextGroup}
+                story={nextStoryObj}
+                storyIdx={nextTargetStoryIdx}
+                progress={0}
+                isActivePanel={false}
+                imageReady
+                imageError={false}
               />
-              <div className="story-viewer-author-meta">
-                <span className="story-viewer-name">
-                  {currentGroup.user?.name}
-                </span>
-                <span className="story-viewer-time">
-                  {formatStoryTimeShort(currentStory.createdAt)}
-                </span>
-              </div>
-            </div>
-
-            <div className="story-viewer-actions">
-              <div className="menu-wrapper" ref={menuRef}>
-                <button
-                  type="button"
-                  className="story-icon-btn"
-                  aria-label="Story options"
-                  aria-expanded={menuOpen}
-                  onClick={() => setMenuOpen((prev) => !prev)}
-                >
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-                    <circle cx="12" cy="5" r="2" />
-                    <circle cx="12" cy="12" r="2" />
-                    <circle cx="12" cy="19" r="2" />
-                  </svg>
-                </button>
-
-                {menuOpen ? (
-                  <div className="post-menu-dropdown story-menu-dropdown" role="menu">
-                    {isOwn ? (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="post-menu-item danger"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onDeleteStory?.(currentStory);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="post-menu-item danger"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onReportStory?.(currentStory);
-                        }}
-                      >
-                        Report
-                      </button>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-
-              <button
-                type="button"
-                className="story-icon-btn"
-                aria-label="Close story viewer"
-                onClick={onClose}
-              >
-                ×
-              </button>
-            </div>
-          </header>
-        </div>
-
-        {/* Main story content */}
-        <div
-          className="story-viewer-content"
-          style={
-            currentStory.type === "text"
-              ? { background: getStoryGradientCss(currentStory.bg) }
-              : undefined
-          }
-        >
-          {currentStory.type === "image" ? (
-            <>
-              {!imageReady && !imageError ? (
-                <div className="story-media-loading" aria-live="polite">
-                  <div className="spinner" aria-hidden="true" />
-                </div>
-              ) : null}
-              {imageError ? (
-                <div className="story-media-error">
-                  <p>Couldn&apos;t load this story image.</p>
-                </div>
-              ) : (
-                <img
-                  ref={imgRef}
-                  key={currentStory.id}
-                  src={mediaUrl}
-                  alt={currentStory.caption || `${currentGroup.user?.name}'s story`}
-                  className={`story-viewer-image ${imageReady ? "visible" : ""}`}
-                  draggable={false}
-                  onLoad={() => {
-                    setImageReady(true);
-                    if (!markedSeenIdsRef.current.has(currentStory.id)) {
-                      markedSeenIdsRef.current.add(currentStory.id);
-                      onStoryDisplayed?.(currentStory);
-                    }
-                  }}
-                  onError={() => {
-                    setImageError(true);
-                    setImageReady(false);
-                  }}
-                />
-              )}
-            </>
-          ) : (
-            <div className="story-viewer-text-wrap">
-              <p className="story-viewer-text">{currentStory.text}</p>
-            </div>
-          )}
-
-          {/* Tag & caption overlay */}
-          {tagText || currentStory.caption ? (
-            <div className="story-viewer-overlay">
-              {tagText ? <span className="story-tag-chip">{tagText}</span> : null}
-              {currentStory.caption ? (
-                <p className="story-viewer-caption">{currentStory.caption}</p>
-              ) : null}
             </div>
           ) : null}
         </div>
 
-        {/* Footer for owner's "Seen by N" */}
-        {isOwn ? (
-          <footer className="story-viewer-footer">
-            <button
-              type="button"
-              className="story-seen-btn"
-              onClick={handleOpenViewers}
-            >
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-              <span>Seen by {currentStory.viewersCount ?? 0}</span>
-            </button>
-          </footer>
+        {/* Subtle visual tap highlight on tapped side (left 35% / right 65%) */}
+        {tapFlash ? (
+          <div
+            key={tapFlash.key}
+            className={`story-tap-flash ${tapFlash.side}`}
+            aria-hidden="true"
+          />
         ) : null}
 
-        {/* Viewers Bottom Sheet (owner only) */}
+        {/* Viewers Bottom Sheet (owner only, fade-only inside viewer) */}
         {viewersOpen ? (
           <div
             className="comment-sheet-backdrop story-viewers-backdrop"
