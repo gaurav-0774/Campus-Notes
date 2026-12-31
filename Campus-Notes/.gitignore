@@ -1,0 +1,43 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+server/.env
+server/.env.*
+!server/.env.example
+client/.env
+client/.env.*
+!client/.env.example
+.capgo
+capgo.config.json
+*.pem
+
+# Dependencies
+node_modules/
+server/node_modules/
+client/node_modules/
+
+# Build outputs
+client/dist/
+dist/
+
+# Local uploads
+server/uploads/*
+!server/uploads/.gitkeep
+
+# Android / Capacitor build artifacts & signing keys
+client/android/.gradle/
+client/android/build/
+client/android/app/build/
+client/android/local.properties
+client/android/app/src/main/assets/public/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
