@@ -16,6 +16,7 @@ import { Post } from "./models/Post.js";
 import { Report } from "./models/Report.js";
 import { Story } from "./models/Story.js";
 import { StoryMediaCleanup } from "./models/StoryMediaCleanup.js";
+import { StoryReply } from "./models/StoryReply.js";
 import adminRoutes from "./routes/admin.js";
 import authRoutes from "./routes/auth.js";
 import commentRoutes from "./routes/comments.js";
@@ -247,6 +248,7 @@ async function startServer() {
       Report.syncIndexes(),
       Story.syncIndexes(),
       StoryMediaCleanup.syncIndexes(),
+      StoryReply.syncIndexes(),
     ]).catch((err) => {
       console.error("Failed to sync indexes:", err.message);
     });

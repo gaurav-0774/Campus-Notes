@@ -1,26 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { mergeOptionValues, YEAR_OPTIONS } from "../utils/formOptions.js";
+import Select from "./Select.jsx";
 
-const DEFAULT_YEARS = [
-  "1st Year",
-  "2nd Year",
-  "3rd Year",
-  "4th Year",
-  "Postgrad",
+const TYPE_OPTIONS = [
+  { value: "", label: "All Types" },
+  { value: "Notes", label: "Notes" },
+  { value: "Question Paper", label: "Question Paper" },
 ];
 
-function mergeOptions(base, dynamic = []) {
-  const seen = new Set();
-  const merged = [];
-  for (const item of [...base, ...dynamic]) {
-    const clean = String(item || "").trim();
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(clean);
-  }
-  return merged;
-}
+const SORT_OPTIONS = [
+  { value: "newest", label: "Sort: Newest" },
+  { value: "likes", label: "Sort: Most liked" },
+];
 
 export default function FeedControls({
   searchInput,
@@ -38,9 +29,40 @@ export default function FeedControls({
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const containerRef = useRef(null);
 
-  const courses = mergeOptions([], filterOptions?.courses);
-  const subjects = mergeOptions([], filterOptions?.subjects);
-  const years = mergeOptions(DEFAULT_YEARS, filterOptions?.years);
+  const courses = useMemo(
+    () => mergeOptionValues([], filterOptions?.courses),
+    [filterOptions?.courses]
+  );
+  const subjects = useMemo(
+    () => mergeOptionValues([], filterOptions?.subjects),
+    [filterOptions?.subjects]
+  );
+  const years = useMemo(
+    () => mergeOptionValues(YEAR_OPTIONS, filterOptions?.years),
+    [filterOptions?.years]
+  );
+
+  const courseOptions = useMemo(
+    () => [
+      { value: "", label: "All Courses" },
+      ...courses.map((course) => ({ value: course, label: course })),
+    ],
+    [courses]
+  );
+  const yearOptions = useMemo(
+    () => [
+      { value: "", label: "All Years" },
+      ...years.map((year) => ({ value: year, label: year })),
+    ],
+    [years]
+  );
+  const subjectOptions = useMemo(
+    () => [
+      { value: "", label: "All Subjects" },
+      ...subjects.map((subject) => ({ value: subject, label: subject })),
+    ],
+    [subjects]
+  );
 
   const activeFilterCount =
     (filters.type ? 1 : 0) +
@@ -97,6 +119,9 @@ export default function FeedControls({
   useEffect(() => {
     if (!filtersExpanded) return undefined;
     function handleOutsidePointer(event) {
+      if (event.target?.closest?.('[data-custom-dropdown-menu="true"]')) {
+        return;
+      }
       if (
         containerRef.current &&
         !containerRef.current.contains(event.target)
@@ -224,68 +249,55 @@ export default function FeedControls({
       >
         <div className="filters-drawer-inner">
           <div className="filters-grid">
-            <select
-              aria-label="Filter by type"
+            <Select
+              ariaLabel="Filter by type"
               value={filters.type}
+              options={TYPE_OPTIONS}
+              size="compact"
+              active={filtersExpanded}
               tabIndex={filtersExpanded ? 0 : -1}
-              onChange={(e) => onFilterChange("type", e.target.value)}
-            >
-              <option value="">All Types</option>
-              <option value="Notes">Notes</option>
-              <option value="Question Paper">Question Paper</option>
-            </select>
+              onChange={(val) => onFilterChange("type", val)}
+            />
 
-            <select
-              aria-label="Filter by course"
+            <Select
+              ariaLabel="Filter by course"
               value={filters.course}
+              options={courseOptions}
+              size="compact"
+              active={filtersExpanded}
               tabIndex={filtersExpanded ? 0 : -1}
-              onChange={(e) => onFilterChange("course", e.target.value)}
-            >
-              <option value="">All Courses</option>
-              {courses.map((course) => (
-                <option key={course} value={course}>
-                  {course}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onFilterChange("course", val)}
+            />
 
-            <select
-              aria-label="Filter by year"
+            <Select
+              ariaLabel="Filter by year"
               value={filters.year}
+              options={yearOptions}
+              size="compact"
+              active={filtersExpanded}
               tabIndex={filtersExpanded ? 0 : -1}
-              onChange={(e) => onFilterChange("year", e.target.value)}
-            >
-              <option value="">All Years</option>
-              {years.map((year) => (
-                <option key={year} value={year}>
-                  {year}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onFilterChange("year", val)}
+            />
 
-            <select
-              aria-label="Filter by subject"
+            <Select
+              ariaLabel="Filter by subject"
               value={filters.subject}
+              options={subjectOptions}
+              size="compact"
+              active={filtersExpanded}
               tabIndex={filtersExpanded ? 0 : -1}
-              onChange={(e) => onFilterChange("subject", e.target.value)}
-            >
-              <option value="">All Subjects</option>
-              {subjects.map((subject) => (
-                <option key={subject} value={subject}>
-                  {subject}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => onFilterChange("subject", val)}
+            />
 
-            <select
-              aria-label="Sort posts"
+            <Select
+              ariaLabel="Sort posts"
               value={sort}
+              options={SORT_OPTIONS}
+              size="compact"
+              active={filtersExpanded}
               tabIndex={filtersExpanded ? 0 : -1}
-              onChange={(e) => onSortChange(e.target.value)}
-            >
-              <option value="newest">Sort: Newest</option>
-              <option value="likes">Sort: Most liked</option>
-            </select>
+              onChange={onSortChange}
+            />
           </div>
 
           <div className="filters-drawer-actions">

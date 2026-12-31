@@ -1,4 +1,4 @@
-import { rateLimit } from "express-rate-limit";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 
 export const helmetMiddleware = helmet({
@@ -79,5 +79,17 @@ export const storyCreateLimiter = rateLimit({
   legacyHeaders: false,
   message: {
     message: "Too many story uploads right now. Please try again in a few minutes.",
+  },
+});
+
+export const storyReplyLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 20,
+  keyGenerator: (req) =>
+    req.user?._id ? `user:${req.user._id}` : ipKeyGenerator(req.ip),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    message: "Reply limit reached (20 per hour). Please try again later.",
   },
 });

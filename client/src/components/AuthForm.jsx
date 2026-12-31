@@ -1,13 +1,8 @@
 import { useState } from "react";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
-
-const YEAR_OPTIONS = [
-  "1st Year",
-  "2nd Year",
-  "3rd Year",
-  "4th Year",
-  "Postgrad",
-];
+import { COURSE_SUGGESTIONS, YEAR_OPTIONS } from "../utils/formOptions.js";
+import Combobox from "./Combobox.jsx";
+import Select from "./Select.jsx";
 
 export default function AuthForm({
   initialMode = "login",
@@ -182,41 +177,29 @@ export default function AuthForm({
           <div className="field-row">
             <div className="field">
               <label htmlFor="auth-course">Course</label>
-              <input
+              <Combobox
                 id="auth-course"
                 name="course"
-                type="text"
-                list="course-suggestions"
                 placeholder="e.g. B.Tech CSE"
                 value={form.course}
-                onChange={(e) => updateField("course", e.target.value)}
+                onChange={(val) => updateField("course", val)}
+                options={COURSE_SUGGESTIONS}
+                ariaLabel="Course"
                 required
               />
-              <datalist id="course-suggestions">
-                <option value="B.Tech CSE" />
-                <option value="B.Tech ECE" />
-                <option value="BCA" />
-                <option value="B.Sc IT" />
-                <option value="B.Com" />
-                <option value="BBA" />
-              </datalist>
             </div>
 
             <div className="field">
               <label htmlFor="auth-year">Year</label>
-              <select
+              <Select
                 id="auth-year"
                 name="year"
                 value={form.year}
-                onChange={(e) => updateField("year", e.target.value)}
+                onChange={(val) => updateField("year", val)}
+                options={YEAR_OPTIONS}
+                ariaLabel="Year"
                 required
-              >
-                {YEAR_OPTIONS.map((yr) => (
-                  <option key={yr} value={yr}>
-                    {yr}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
         ) : null}

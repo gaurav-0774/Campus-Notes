@@ -9,6 +9,7 @@ import {
 import { Report } from "../models/Report.js";
 import { Story } from "../models/Story.js";
 import { StoryMediaCleanup } from "../models/StoryMediaCleanup.js";
+import { StoryReply } from "../models/StoryReply.js";
 import { UPLOADS_DIR } from "../utils/storage.js";
 
 let cleanupRunning = false;
@@ -128,7 +129,11 @@ export async function deleteStoryWithMedia(story) {
 
   await Promise.all([
     Story.deleteOne({ _id: storyId }),
-    Report.deleteMany({ targetType: "story", story: storyId }),
+    StoryReply.deleteMany({ story: storyId }),
+    Report.deleteMany({
+      targetType: { $in: ["story", "story_reply"] },
+      story: storyId,
+    }),
   ]);
 
   if (!hasMedia) {
@@ -180,6 +185,7 @@ export async function cleanupExpiredStories() {
   cleanupRunning = true;
   const now = new Date();
   let expiredStoriesDeleted = 0;
+  let orphanRepliesDeleted = 0;
   let cleanupRecordsProcessed = 0;
   let mediaDeleted = 0;
   let mediaFailed = 0;
@@ -210,14 +216,65 @@ export async function cleanupExpiredStories() {
         }
       }
 
-      const [storyDelRes] = await Promise.all([
+      const [storyDelRes, replyDelRes] = await Promise.all([
         Story.deleteMany({ _id: { $in: expiredIds } }),
+        StoryReply.deleteMany({ story: { $in: expiredIds } }),
         Report.deleteMany({
-          targetType: "story",
+          targetType: { $in: ["story", "story_reply"] },
           story: { $in: expiredIds },
         }),
       ]);
       expiredStoriesDeleted = storyDelRes?.deletedCount || 0;
+      orphanRepliesDeleted += replyDelRes?.deletedCount || 0;
+    }
+
+    // 1b. Sweep orphaned replies/reports whose parent Story was already deleted by MongoDB TTL
+    const replyStoryIds = await StoryReply.distinct("story");
+    if (replyStoryIds.length > 0) {
+      const liveStories = await Story.find({
+        _id: { $in: replyStoryIds },
+        expiresAt: { $gt: now },
+      })
+        .select("_id")
+        .lean();
+      const liveSet = new Set(liveStories.map((s) => String(s._id)));
+      const orphanStoryIds = replyStoryIds.filter(
+        (sid) => !liveSet.has(String(sid))
+      );
+      if (orphanStoryIds.length > 0) {
+        const [orphanReplyRes] = await Promise.all([
+          StoryReply.deleteMany({ story: { $in: orphanStoryIds } }),
+          Report.deleteMany({
+            targetType: { $in: ["story", "story_reply"] },
+            story: { $in: orphanStoryIds },
+          }),
+        ]);
+        orphanRepliesDeleted += orphanReplyRes?.deletedCount || 0;
+      }
+    }
+
+    // Also clear any orphaned story/story_reply reports pointing at expired/TTL-deleted stories
+    const reportStoryIds = await Report.distinct("story", {
+      targetType: { $in: ["story", "story_reply"] },
+      story: { $ne: null },
+    });
+    if (reportStoryIds.length > 0) {
+      const liveRepStories = await Story.find({
+        _id: { $in: reportStoryIds },
+        expiresAt: { $gt: now },
+      })
+        .select("_id")
+        .lean();
+      const liveRepSet = new Set(liveRepStories.map((s) => String(s._id)));
+      const deadRepStoryIds = reportStoryIds.filter(
+        (sid) => !liveRepSet.has(String(sid))
+      );
+      if (deadRepStoryIds.length > 0) {
+        await Report.deleteMany({
+          targetType: { $in: ["story", "story_reply"] },
+          story: { $in: deadRepStoryIds },
+        });
+      }
     }
 
     // 2. Process all due media cleanup entries (safe to re-run)
@@ -259,11 +316,13 @@ export async function cleanupExpiredStories() {
 
     if (
       expiredStoriesDeleted > 0 ||
+      orphanRepliesDeleted > 0 ||
       mediaDeleted > 0 ||
       mediaFailed > 0
     ) {
       console.log("[Story Cleanup]", {
         expiredStoriesDeleted,
+        orphanRepliesDeleted,
         cleanupRecordsProcessed,
         mediaDeleted,
         mediaFailed,
@@ -273,6 +332,7 @@ export async function cleanupExpiredStories() {
     return {
       skipped: false,
       expiredStoriesDeleted,
+      orphanRepliesDeleted,
       cleanupRecordsProcessed,
       mediaDeleted,
       mediaFailed,

@@ -6,7 +6,10 @@ import {
   ensureMediaCleanupRecord,
 } from "../jobs/storyCleanup.js";
 import { requireAuth } from "../middleware/auth.js";
-import { storyCreateLimiter } from "../middleware/security.js";
+import {
+  storyCreateLimiter,
+  storyReplyLimiter,
+} from "../middleware/security.js";
 import {
   storyImageUploadMiddleware,
   verifyStoryImageMime,
@@ -19,6 +22,7 @@ import {
   STORY_TAG_LABELS,
   STORY_TYPES,
 } from "../models/Story.js";
+import { StoryReply } from "../models/StoryReply.js";
 import { asTrimmedString } from "../utils/formatters.js";
 import { ensureDbReady } from "../utils/http.js";
 import { saveUploadedFile } from "../utils/storage.js";
@@ -70,13 +74,22 @@ function parseStoryTag(body = {}) {
   };
 }
 
-export function formatStory(storyDoc, currentUserId, { includeAdmin = false } = {}) {
+export function formatStory(
+  storyDoc,
+  currentUserId,
+  {
+    includeAdmin = false,
+    repliesCount = 0,
+    unreadRepliesCount = 0,
+  } = {}
+) {
   const owner = storyDoc.user || {};
   const ownerId = owner._id || owner.id || storyDoc.user;
   const isOwn = Boolean(
     currentUserId && ownerId && String(ownerId) === String(currentUserId)
   );
   const viewers = Array.isArray(storyDoc.viewers) ? storyDoc.viewers : [];
+  const likes = Array.isArray(storyDoc.likes) ? storyDoc.likes : [];
   const seen = isOwn
     ? true
     : Boolean(
@@ -86,6 +99,15 @@ export function formatStory(storyDoc, currentUserId, { includeAdmin = false } = 
             return vId && String(vId) === String(currentUserId);
           })
       );
+  const liked = Boolean(
+    currentUserId &&
+      likes.some((entry) => {
+        const lId = entry?.user?._id || entry?.user;
+        return lId && String(lId) === String(currentUserId);
+      })
+  );
+  const likeCount =
+    typeof storyDoc.likeCount === "number" ? storyDoc.likeCount : likes.length;
 
   const output = {
     id: storyDoc._id,
@@ -106,6 +128,8 @@ export function formatStory(storyDoc, currentUserId, { includeAdmin = false } = 
       label: storyDoc.tag?.label || "",
     },
     seen,
+    liked,
+    likeCount,
     isOwn,
     createdAt: storyDoc.createdAt,
     expiresAt: storyDoc.expiresAt,
@@ -115,12 +139,49 @@ export function formatStory(storyDoc, currentUserId, { includeAdmin = false } = 
     output.viewersCount = viewers.length;
     output.isHidden = Boolean(storyDoc.isHidden);
   }
+  if (isOwn) {
+    output.repliesCount = repliesCount;
+    output.unreadRepliesCount = unreadRepliesCount;
+  }
   if (includeAdmin) {
     output.reportCount = storyDoc.reportCount ?? 0;
     output.hiddenReason = storyDoc.hiddenReason || "";
   }
 
   return output;
+}
+
+async function findVisibleActiveStory(
+  storyId,
+  reqUser,
+  { allowHiddenForOwner = false, allowHiddenForAdmin = false } = {}
+) {
+  if (!mongoose.Types.ObjectId.isValid(storyId)) {
+    return null;
+  }
+
+  const now = new Date();
+  const story = await Story.findOne({
+    _id: storyId,
+    expiresAt: { $gt: now },
+  }).populate("user", "isBanned name course year avatar");
+
+  if (!story || !story.user || story.user.isBanned) {
+    return null;
+  }
+
+  const isOwner = story.user._id.equals(reqUser._id);
+  const isAdmin = reqUser.role === "admin";
+
+  if (
+    story.isHidden &&
+    !(allowHiddenForOwner && isOwner) &&
+    !(allowHiddenForAdmin && isAdmin)
+  ) {
+    return null;
+  }
+
+  return { story, isOwner, isAdmin };
 }
 
 router.post(
@@ -246,8 +307,21 @@ router.post(
         .populate("user", "name course year avatar")
         .lean();
 
+      if (!populated) {
+        return res.status(500).json({
+          message: "Story was saved but could not be loaded. Please refresh.",
+        });
+      }
+
+      const formattedStory = formatStory(populated, req.user._id);
+      if (!formattedStory?.id) {
+        return res.status(500).json({
+          message: "Could not format the created story. Please try again.",
+        });
+      }
+
       return res.status(201).json({
-        story: formatStory(populated, req.user._id),
+        story: formattedStory,
       });
     } catch (error) {
       if (stored) {
@@ -294,6 +368,39 @@ router.get("/feed", requireAuth, async (req, res, next) => {
       }),
     ]);
 
+    const ownStoryIds = stories
+      .filter(
+        (story) =>
+          story.user &&
+          !story.user.isBanned &&
+          String(story.user._id) === String(req.user._id)
+      )
+      .map((story) => story._id);
+
+    const replyCountMap = new Map();
+    const unreadReplyCountMap = new Map();
+    let myUnreadRepliesCount = 0;
+
+    if (ownStoryIds.length > 0) {
+      const ownReplies = await StoryReply.find({
+        story: { $in: ownStoryIds },
+        to: req.user._id,
+      })
+        .select("story from isRead")
+        .populate("from", "isBanned")
+        .lean();
+
+      for (const reply of ownReplies) {
+        if (!reply.from || reply.from.isBanned) continue;
+        const sid = String(reply.story);
+        replyCountMap.set(sid, (replyCountMap.get(sid) || 0) + 1);
+        if (!reply.isRead) {
+          unreadReplyCountMap.set(sid, (unreadReplyCountMap.get(sid) || 0) + 1);
+          myUnreadRepliesCount += 1;
+        }
+      }
+    }
+
     const groupMap = new Map();
 
     for (const story of stories) {
@@ -301,7 +408,11 @@ router.get("/feed", requireAuth, async (req, res, next) => {
       if (!story.user || story.user.isBanned) continue;
 
       const uid = String(story.user._id);
-      const formatted = formatStory(story, req.user._id);
+      const sid = String(story._id);
+      const formatted = formatStory(story, req.user._id, {
+        repliesCount: replyCountMap.get(sid) || 0,
+        unreadRepliesCount: unreadReplyCountMap.get(sid) || 0,
+      });
 
       if (!groupMap.has(uid)) {
         groupMap.set(uid, {
@@ -337,9 +448,138 @@ router.get("/feed", requireAuth, async (req, res, next) => {
     return res.status(200).json({
       groups,
       myActiveCount,
+      myUnreadRepliesCount,
       dailyLimit: MAX_ACTIVE_STORIES_PER_DAY,
     });
   } catch (error) {
+    return next(error);
+  }
+});
+
+// Reply routes mounted before /:id routes so paths never collide.
+router.delete("/replies/:replyId", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.replyId)) {
+      return res.status(404).json({ message: "Reply not found." });
+    }
+
+    const reply = await StoryReply.findById(req.params.replyId);
+    if (!reply) {
+      return res.status(404).json({ message: "Reply not found." });
+    }
+
+    const isOwner = reply.to.equals(req.user._id);
+    const isSender = reply.from.equals(req.user._id);
+    const isAdmin = req.user.role === "admin";
+
+    if (!isOwner && !isSender && !isAdmin) {
+      return res.status(403).json({
+        message: "You don't have permission to do that.",
+      });
+    }
+
+    await Promise.all([
+      StoryReply.deleteOne({ _id: reply._id }),
+      Report.deleteMany({
+        targetType: "story_reply",
+        storyReply: reply._id,
+      }),
+    ]);
+
+    return res.status(200).json({
+      message: "Reply deleted.",
+      id: reply._id,
+      storyId: reply.story,
+      wasUnread: !reply.isRead,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post("/replies/:replyId/report", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.replyId)) {
+      return res.status(404).json({ message: "Reply not found." });
+    }
+
+    const reply = await StoryReply.findById(req.params.replyId).populate(
+      "from",
+      "isBanned"
+    );
+    if (!reply || !reply.from || reply.from.isBanned) {
+      return res.status(404).json({ message: "Reply not found." });
+    }
+
+    const now = new Date();
+    const story = await Story.findOne({
+      _id: reply.story,
+      expiresAt: { $gt: now },
+    }).select("_id");
+    if (!story) {
+      return res.status(404).json({ message: "Reply not found." });
+    }
+
+    const isOwner = reply.to.equals(req.user._id);
+    const isAdmin = req.user.role === "admin";
+    // Replies are private: only the story owner (or admin) can report them.
+    if (!isOwner && !isAdmin) {
+      return res.status(404).json({ message: "Reply not found." });
+    }
+
+    if (reply.from._id.equals(req.user._id)) {
+      return res
+        .status(400)
+        .json({ message: "You cannot report your own reply." });
+    }
+
+    const reason = asTrimmedString(req.body.reason);
+    const note = asTrimmedString(req.body.note);
+
+    if (!REPORT_REASONS.includes(reason)) {
+      return res.status(400).json({
+        message: "Please select a valid report reason.",
+      });
+    }
+    if (note.length > 200) {
+      return res
+        .status(400)
+        .json({ message: "Report note cannot exceed 200 characters." });
+    }
+
+    const existing = await Report.findOne({
+      targetType: "story_reply",
+      storyReply: reply._id,
+      reporter: req.user._id,
+    });
+    if (existing) {
+      return res.status(409).json({
+        message: "You already reported this",
+      });
+    }
+
+    const created = await Report.create({
+      targetType: "story_reply",
+      story: reply.story,
+      storyReply: reply._id,
+      reporter: req.user._id,
+      reason,
+      note,
+      status: "pending",
+    });
+
+    return res.status(201).json({
+      message: "Reply reported. Thank you for keeping CampusNotes safe.",
+      reportId: created._id,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ message: "You already reported this" });
+    }
     return next(error);
   }
 });
@@ -348,26 +588,15 @@ router.post("/:id/view", requireAuth, async (req, res, next) => {
   try {
     if (!ensureDbReady(res)) return;
 
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    const found = await findVisibleActiveStory(req.params.id, req.user, {
+      allowHiddenForOwner: true,
+      allowHiddenForAdmin: true,
+    });
+    if (!found) {
       return res.status(404).json({ message: "Story not found." });
     }
 
-    const now = new Date();
-    const story = await Story.findOne({
-      _id: req.params.id,
-      expiresAt: { $gt: now },
-    }).populate("user", "isBanned");
-
-    if (!story || !story.user) {
-      return res.status(404).json({ message: "Story not found." });
-    }
-
-    const isOwner = story.user._id.equals(req.user._id);
-    const isAdmin = req.user.role === "admin";
-    if ((story.isHidden || story.user.isBanned) && !isOwner && !isAdmin) {
-      return res.status(404).json({ message: "Story not found." });
-    }
-
+    const { story, isOwner } = found;
     if (isOwner) {
       return res.status(200).json({
         storyId: story._id,
@@ -387,7 +616,7 @@ router.post("/:id/view", requireAuth, async (req, res, next) => {
         $push: {
           viewers: {
             user: req.user._id,
-            viewedAt: now,
+            viewedAt: new Date(),
           },
         },
       }
@@ -402,6 +631,140 @@ router.post("/:id/view", requireAuth, async (req, res, next) => {
     return next(error);
   }
 });
+
+router.post("/:id/like", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    // Hidden, expired, deleted, or banned-user stories strictly return 404.
+    const found = await findVisibleActiveStory(req.params.id, req.user);
+    if (!found) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    const { story, isOwner } = found;
+    if (isOwner) {
+      return res
+        .status(400)
+        .json({ message: "You cannot like your own story." });
+    }
+
+    const now = new Date();
+
+    // Atomic add-if-missing guarantees max 1 like per user even under concurrent taps.
+    const addResult = await Story.updateOne(
+      {
+        _id: story._id,
+        "likes.user": { $ne: req.user._id },
+      },
+      {
+        $push: {
+          likes: {
+            user: req.user._id,
+            likedAt: now,
+          },
+        },
+      }
+    );
+
+    let liked;
+    if (addResult.modifiedCount === 1) {
+      liked = true;
+    } else {
+      await Story.updateOne(
+        { _id: story._id },
+        { $pull: { likes: { user: req.user._id } } }
+      );
+      liked = false;
+    }
+
+    const updated = await Story.findByIdAndUpdate(
+      story._id,
+      [{ $set: { likeCount: { $size: "$likes" } } }],
+      { new: true }
+    )
+      .select("likeCount")
+      .lean();
+
+    return res.status(200).json({
+      storyId: story._id,
+      liked,
+      likeCount: updated?.likeCount ?? 0,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.post(
+  "/:id/reply",
+  requireAuth,
+  storyReplyLimiter,
+  async (req, res, next) => {
+    try {
+      if (!ensureDbReady(res)) return;
+
+      // Hidden, expired, deleted, or banned-user stories strictly return 404.
+      const found = await findVisibleActiveStory(req.params.id, req.user);
+      if (!found) {
+        return res.status(404).json({ message: "Story not found." });
+      }
+
+      const { story, isOwner } = found;
+      if (isOwner) {
+        return res
+          .status(400)
+          .json({ message: "You cannot reply to your own story." });
+      }
+
+      const text = asTrimmedString(req.body.text);
+      if (!text) {
+        return res
+          .status(400)
+          .json({ message: "Please write a message before sending." });
+      }
+      if (text.length > 200) {
+        return res
+          .status(400)
+          .json({ message: "Reply cannot exceed 200 characters." });
+      }
+
+      const created = await StoryReply.create({
+        story: story._id,
+        from: req.user._id,
+        to: story.user._id,
+        text,
+        isRead: false,
+        expiresAt: story.expiresAt,
+      });
+
+      return res.status(201).json({
+        reply: {
+          id: created._id,
+          storyId: story._id,
+          text: created.text,
+          isRead: false,
+          createdAt: created.createdAt,
+          from: {
+            id: req.user._id,
+            name: req.user.name,
+            course: req.user.course || "",
+            year: req.user.year || "",
+            avatar: req.user.avatar || "",
+          },
+        },
+      });
+    } catch (error) {
+      if (error.name === "ValidationError") {
+        const firstMessage = Object.values(error.errors)[0]?.message;
+        return res
+          .status(400)
+          .json({ message: firstMessage || "Invalid reply." });
+      }
+      return next(error);
+    }
+  }
+);
 
 router.get("/:id/viewers", requireAuth, async (req, res, next) => {
   try {
@@ -448,6 +811,129 @@ router.get("/:id/viewers", requireAuth, async (req, res, next) => {
       storyId: story._id,
       count: viewers.length,
       viewers,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/:id/likes", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    const now = new Date();
+    const story = await Story.findOne({
+      _id: req.params.id,
+      expiresAt: { $gt: now },
+    })
+      .populate("likes.user", "name course year avatar isBanned")
+      .lean();
+
+    if (!story) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    if (String(story.user) !== String(req.user._id)) {
+      return res.status(403).json({
+        message: "You don't have permission to do that.",
+      });
+    }
+
+    const likes = (Array.isArray(story.likes) ? story.likes : [])
+      .filter((entry) => entry?.user && !entry.user.isBanned)
+      .sort(
+        (a, b) =>
+          new Date(b.likedAt).getTime() - new Date(a.likedAt).getTime()
+      )
+      .map((entry) => ({
+        id: entry.user._id,
+        name: entry.user.name,
+        course: entry.user.course || "",
+        year: entry.user.year || "",
+        avatar: entry.user.avatar || "",
+        likedAt: entry.likedAt,
+      }));
+
+    return res.status(200).json({
+      storyId: story._id,
+      count: likes.length,
+      likes,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+router.get("/:id/replies", requireAuth, async (req, res, next) => {
+  try {
+    if (!ensureDbReady(res)) return;
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    const now = new Date();
+    const story = await Story.findOne({
+      _id: req.params.id,
+      expiresAt: { $gt: now },
+    })
+      .select("_id user")
+      .lean();
+
+    if (!story) {
+      return res.status(404).json({ message: "Story not found." });
+    }
+
+    if (String(story.user) !== String(req.user._id)) {
+      return res.status(403).json({
+        message: "You don't have permission to do that.",
+      });
+    }
+
+    const rawReplies = await StoryReply.find({
+      story: story._id,
+      to: req.user._id,
+    })
+      .sort({ createdAt: -1 })
+      .populate("from", "name course year avatar isBanned")
+      .lean();
+
+    const replies = rawReplies
+      .filter((entry) => entry?.from && !entry.from.isBanned)
+      .map((entry) => ({
+        id: entry._id,
+        storyId: entry.story,
+        text: entry.text,
+        isRead: true,
+        createdAt: entry.createdAt,
+        from: {
+          id: entry.from._id,
+          name: entry.from.name,
+          course: entry.from.course || "",
+          year: entry.from.year || "",
+          avatar: entry.from.avatar || "",
+        },
+      }));
+
+    // Mark unread replies as read when the owner opens the Replies tab.
+    const markRes = await StoryReply.updateMany(
+      {
+        story: story._id,
+        to: req.user._id,
+        isRead: false,
+      },
+      { $set: { isRead: true } }
+    );
+
+    return res.status(200).json({
+      storyId: story._id,
+      count: replies.length,
+      markedReadCount: markRes?.modifiedCount || 0,
+      replies,
     });
   } catch (error) {
     return next(error);

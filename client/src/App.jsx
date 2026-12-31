@@ -6,6 +6,7 @@ import {
   deleteComment,
   deletePost,
   deleteStory,
+  deleteStoryReply,
   downloadPostBlobWithProgress,
   fetchCurrentUser,
   fetchMyPosts,
@@ -20,9 +21,11 @@ import {
   getStoredUser,
   loginUser,
   markStoryViewed,
+  replyToStory,
   reportComment,
   reportPost,
   reportStory,
+  reportStoryReply,
   setStoredToken,
   setStoredUser,
   signupUser,
@@ -30,6 +33,7 @@ import {
   subscribeServerWaking,
   toggleArchivePost,
   toggleLikePost,
+  toggleLikeStory,
   toggleSavePost,
   updateMyProfile,
   updatePost,
@@ -266,6 +270,7 @@ export default function App() {
   const [storiesLoading, setStoriesLoading] = useState(false);
   const [storiesError, setStoriesError] = useState(null);
   const [myActiveStoriesCount, setMyActiveStoriesCount] = useState(0);
+  const [myUnreadRepliesCount, setMyUnreadRepliesCount] = useState(0);
   const [storyDailyLimit, setStoryDailyLimit] = useState(5);
   const [createStoryOpen, setCreateStoryOpen] = useState(false);
   const [storyViewerState, setStoryViewerState] = useState({
@@ -275,6 +280,9 @@ export default function App() {
   });
   const [deletingStory, setDeletingStory] = useState(null);
   const [deleteStoryLoading, setDeleteStoryLoading] = useState(false);
+  const [deletingStoryReply, setDeletingStoryReply] = useState(null);
+  const [deleteStoryReplyLoading, setDeleteStoryReplyLoading] = useState(false);
+  const [lastDeletedReplyId, setLastDeletedReplyId] = useState("");
   const storyOverlayCloseRef = useRef(null);
   const storyOverlayOpenRef = useRef(false);
 
@@ -287,6 +295,7 @@ export default function App() {
 
   const feedReqIdRef = useRef(0);
   const storiesReqIdRef = useRef(0);
+  const storyLikeSeqRef = useRef(new Map());
   const savedReqIdRef = useRef(0);
   const profileReqIdRef = useRef(0);
   const myPostsReqIdRef = useRef(0);
@@ -326,9 +335,11 @@ export default function App() {
       setCommentSheetPost(null);
       setStoryGroups([]);
       setMyActiveStoriesCount(0);
+      setMyUnreadRepliesCount(0);
       setCreateStoryOpen(false);
       setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
       setDeletingStory(null);
+      setDeletingStoryReply(null);
       setEditingPost(null);
       setDeletingPost(null);
       setReportTarget(null);
@@ -353,6 +364,7 @@ export default function App() {
     editingPost: null,
     deletingPost: null,
     deletingStory: null,
+    deletingStoryReply: null,
     reportTarget: null,
     createStoryOpen: false,
     storyViewerOpen: false,
@@ -363,6 +375,7 @@ export default function App() {
     editingPost,
     deletingPost,
     deletingStory,
+    deletingStoryReply,
     reportTarget,
     createStoryOpen,
     storyViewerOpen: storyViewerState.open,
@@ -396,6 +409,10 @@ export default function App() {
       }
       if (current.deletingStory) {
         setDeletingStory(null);
+        return;
+      }
+      if (current.deletingStoryReply) {
+        setDeletingStoryReply(null);
         return;
       }
       if (current.reportTarget) {
@@ -513,7 +530,7 @@ export default function App() {
     });
   }, []);
 
-  const loadStories = useCallback(async () => {
+  const loadStories = useCallback(async ({ silent = false } = {}) => {
     if (!userId || !navigator.onLine) {
       setStoriesLoading(false);
       setStoriesError(null);
@@ -521,20 +538,25 @@ export default function App() {
     }
 
     const reqId = ++storiesReqIdRef.current;
-    setStoriesLoading(true);
+    if (!silent) {
+      setStoriesLoading(true);
+    }
     setStoriesError(null);
     try {
       const data = await fetchStoriesFeed();
       if (reqId !== storiesReqIdRef.current) return;
       setStoryGroups(data.groups || []);
       setMyActiveStoriesCount(data.myActiveCount ?? 0);
+      setMyUnreadRepliesCount(data.myUnreadRepliesCount ?? 0);
       setStoryDailyLimit(data.dailyLimit ?? 5);
     } catch (err) {
       if (reqId !== storiesReqIdRef.current) return;
       logDevError("Load stories feed", err);
       if (err?.name !== "ApiUnreachableError") {
-        setStoriesError(getFriendlyErrorMeta(err));
-      } else {
+        if (!silent) {
+          setStoriesError(getFriendlyErrorMeta(err));
+        }
+      } else if (!silent) {
         setStoriesError({
           title: "Couldn't load stories",
           message: "Stories need a steady internet connection.",
@@ -1319,10 +1341,12 @@ export default function App() {
     setSavedPosts([]);
     setStoryGroups([]);
     setMyActiveStoriesCount(0);
+    setMyUnreadRepliesCount(0);
     setStoriesError(null);
     setCreateStoryOpen(false);
     setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 });
     setDeletingStory(null);
+    setDeletingStoryReply(null);
     setOutboxItems([]);
     setMyActivePosts([]);
     setMyArchivedPosts([]);
@@ -1931,10 +1955,219 @@ export default function App() {
     setCreateStoryOpen(true);
   }
 
-  function handleStoryCreated() {
+  async function handleStoryCreated(createdStory) {
     setCreateStoryOpen(false);
-    showToast("Your story is live for 24 hours!");
-    loadStories();
+    setStoriesError(null);
+
+    if (createdStory?.id && user?.id) {
+      const normalizedStory = {
+        ...createdStory,
+        isOwn: true,
+        seen: true,
+        liked: false,
+        likeCount: createdStory.likeCount ?? 0,
+        repliesCount: createdStory.repliesCount ?? 0,
+        unreadRepliesCount: createdStory.unreadRepliesCount ?? 0,
+        user: createdStory.user || {
+          id: user.id,
+          name: user.name,
+          course: user.course || "",
+          year: user.year || "",
+          avatar: user.avatar || "",
+        },
+      };
+
+      setStoryGroups((prev) => {
+        const ownIdx = prev.findIndex(
+          (g) => g.isOwn || String(g.user?.id) === String(user.id)
+        );
+        if (ownIdx >= 0) {
+          const existing = prev[ownIdx];
+          const alreadyExists = existing.stories.some(
+            (s) => String(s.id) === String(normalizedStory.id)
+          );
+          const updatedGroup = {
+            ...existing,
+            isOwn: true,
+            latestStoryAt: normalizedStory.createdAt || existing.latestStoryAt,
+            stories: alreadyExists
+              ? existing.stories
+              : [...existing.stories, normalizedStory],
+          };
+          const others = prev.filter((_, idx) => idx !== ownIdx);
+          return [updatedGroup, ...others];
+        }
+        return [
+          {
+            user: normalizedStory.user,
+            isOwn: true,
+            hasUnseen: false,
+            unseenCount: 0,
+            latestStoryAt: normalizedStory.createdAt || new Date().toISOString(),
+            stories: [normalizedStory],
+          },
+          ...prev,
+        ];
+      });
+      setMyActiveStoriesCount((prev) => prev + 1);
+      showToast("Your story is live for 24 hours!");
+      await loadStories({ silent: true });
+      return;
+    }
+
+    showToast("Story posted, refreshing your stories...");
+    await loadStories({ silent: false });
+  }
+
+  const handleToggleLikeStory = useCallback(
+    async (story, { onlyLike = false } = {}) => {
+      if (!story?.id || !navigator.onLine || story.isOwn) return;
+      if (onlyLike && story.liked) return;
+
+      const seq = (storyLikeSeqRef.current.get(story.id) || 0) + 1;
+      storyLikeSeqRef.current.set(story.id, seq);
+
+      const prevLiked = Boolean(story.liked);
+      const prevCount = story.likeCount ?? 0;
+      const nextLiked = onlyLike ? true : !prevLiked;
+      const nextCount = Math.max(
+        0,
+        prevCount + (nextLiked === prevLiked ? 0 : nextLiked ? 1 : -1)
+      );
+
+      setStoryGroups((prev) =>
+        prev.map((group) => ({
+          ...group,
+          stories: group.stories.map((item) =>
+            item.id === story.id
+              ? { ...item, liked: nextLiked, likeCount: nextCount }
+              : item
+          ),
+        }))
+      );
+
+      try {
+        const data = await toggleLikeStory(story.id);
+        if (storyLikeSeqRef.current.get(story.id) !== seq) return;
+        setStoryGroups((prev) =>
+          prev.map((group) => ({
+            ...group,
+            stories: group.stories.map((item) =>
+              item.id === story.id
+                ? { ...item, liked: data.liked, likeCount: data.likeCount }
+                : item
+            ),
+          }))
+        );
+      } catch (err) {
+        if (storyLikeSeqRef.current.get(story.id) !== seq) return;
+        logDevError("Toggle story like", err);
+        setStoryGroups((prev) =>
+          prev.map((group) => ({
+            ...group,
+            stories: group.stories.map((item) =>
+              item.id === story.id
+                ? { ...item, liked: prevLiked, likeCount: prevCount }
+                : item
+            ),
+          }))
+        );
+        showToast(getFriendlyError(err), "error");
+      }
+    },
+    [showToast]
+  );
+
+  const handleSendStoryReply = useCallback(
+    async (story, text) => {
+      const data = await replyToStory(story.id, text);
+      showToast("Reply sent");
+      return data;
+    },
+    [showToast]
+  );
+
+  const handleStoryRepliesRead = useCallback((storyId, totalCount) => {
+    setStoryGroups((prev) => {
+      const updated = prev.map((group) => ({
+        ...group,
+        stories: group.stories.map((item) =>
+          item.id === storyId
+            ? {
+                ...item,
+                unreadRepliesCount: 0,
+                repliesCount:
+                  typeof totalCount === "number" ? totalCount : item.repliesCount,
+              }
+            : item
+        ),
+      }));
+      const remainingUnread = updated
+        .filter((g) => g.isOwn)
+        .flatMap((g) => g.stories)
+        .reduce((sum, s) => sum + (s.unreadRepliesCount ?? 0), 0);
+      setMyUnreadRepliesCount(remainingUnread);
+      return updated;
+    });
+  }, []);
+
+  const handleStoryCountsSync = useCallback((storyId, patch = {}) => {
+    setStoryGroups((prev) =>
+      prev.map((group) => ({
+        ...group,
+        stories: group.stories.map((item) =>
+          item.id === storyId ? { ...item, ...patch } : item
+        ),
+      }))
+    );
+  }, []);
+
+  function handleOpenReportStoryReply(reply) {
+    if (!isOnline || !reply?.id) return;
+    setReportTarget({
+      type: "story_reply",
+      id: reply.id,
+      label: reply.text?.slice(0, 80) || "Story reply",
+    });
+  }
+
+  async function handleConfirmDeleteStoryReply() {
+    if (!deletingStoryReply) return;
+    const targetReply = deletingStoryReply;
+    setDeleteStoryReplyLoading(true);
+    try {
+      const res = await deleteStoryReply(targetReply.id);
+      setDeletingStoryReply(null);
+      setLastDeletedReplyId(targetReply.id);
+      setStoryGroups((prev) => {
+        const updated = prev.map((group) => ({
+          ...group,
+          stories: group.stories.map((item) =>
+            item.id === targetReply.storyId
+              ? {
+                  ...item,
+                  repliesCount: Math.max(0, (item.repliesCount ?? 1) - 1),
+                  unreadRepliesCount: res?.wasUnread
+                    ? Math.max(0, (item.unreadRepliesCount ?? 0) - 1)
+                    : item.unreadRepliesCount,
+                }
+              : item
+          ),
+        }));
+        const remainingUnread = updated
+          .filter((g) => g.isOwn)
+          .flatMap((g) => g.stories)
+          .reduce((sum, s) => sum + (s.unreadRepliesCount ?? 0), 0);
+        setMyUnreadRepliesCount(remainingUnread);
+        return updated;
+      });
+      showToast("Reply deleted.");
+    } catch (err) {
+      logDevError("Delete story reply", err);
+      showToast(getFriendlyError(err), "error");
+    } finally {
+      setDeleteStoryReplyLoading(false);
+    }
   }
 
   function handleOpenReportStory(story) {
@@ -2003,6 +2236,13 @@ export default function App() {
       await reportComment(target.id, payload);
       setReportTarget(null);
       showToast("Comment reported. Thank you.");
+      return;
+    }
+
+    if (target.type === "story_reply") {
+      await reportStoryReply(target.id, payload);
+      setReportTarget(null);
+      showToast("Reply reported. Thank you.");
       return;
     }
 
@@ -2322,6 +2562,7 @@ export default function App() {
           <UploadForm
             user={user}
             isOnline={isOnline}
+            filterOptions={filterOptions}
             onUploaded={handleUploaded}
             onQueueOffline={handleQueueOfflineUpload}
             onCancel={() => navigate("/")}
@@ -2357,6 +2598,7 @@ export default function App() {
             user={user}
             stats={profileStats}
             isOnline={isOnline}
+            filterOptions={filterOptions}
             offlineIds={offlineIds}
             offlineProgressMap={offlineProgressMap}
             outboxItems={outboxItems}
@@ -2481,8 +2723,9 @@ export default function App() {
               loading={storiesLoading}
               error={storiesError}
               myActiveCount={myActiveStoriesCount}
+              unreadRepliesCount={myUnreadRepliesCount}
               dailyLimit={storyDailyLimit}
-              onRetry={loadStories}
+              onRetry={() => loadStories()}
               onCreateStory={handleOpenCreateStory}
               onOpenGroup={(gIdx, sIdx) =>
                 setStoryViewerState({ open: true, groupIndex: gIdx, storyIndex: sIdx })
@@ -2660,7 +2903,7 @@ export default function App() {
         open={storyViewerState.open}
         currentUser={user}
         isOnline={isOnline}
-        modalOpenAbove={Boolean(deletingStory || reportTarget)}
+        modalOpenAbove={Boolean(deletingStory || deletingStoryReply || reportTarget)}
         onNavigate={(nextGroupIdx, nextStoryIdx) =>
           setStoryViewerState({
             open: true,
@@ -2672,9 +2915,29 @@ export default function App() {
           setStoryViewerState({ open: false, groupIndex: 0, storyIndex: 0 })
         }
         onStoryDisplayed={handleStoryDisplayed}
+        onLikeStory={handleToggleLikeStory}
+        onSendReply={handleSendStoryReply}
+        onRepliesRead={handleStoryRepliesRead}
+        onSyncStoryCounts={handleStoryCountsSync}
+        onDeleteReply={(reply) => setDeletingStoryReply(reply)}
+        onReportReply={handleOpenReportStoryReply}
         onDeleteStory={(story) => setDeletingStory(story)}
         onReportStory={handleOpenReportStory}
         onViewersSheetChange={handleStoryViewersSheetChange}
+        deletedReplyId={lastDeletedReplyId}
+      />
+
+      <ConfirmModal
+        open={Boolean(deletingStoryReply)}
+        title="Delete Reply?"
+        message="This private reply will be permanently removed."
+        confirmLabel="Delete"
+        danger
+        loading={deleteStoryReplyLoading}
+        onConfirm={handleConfirmDeleteStoryReply}
+        onCancel={() => {
+          if (!deleteStoryReplyLoading) setDeletingStoryReply(null);
+        }}
       />
 
       <ConfirmModal

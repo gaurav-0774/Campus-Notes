@@ -26,6 +26,7 @@ export default function StoryBar({
   loading = false,
   error = null,
   myActiveCount = 0,
+  unreadRepliesCount = 0,
   dailyLimit = 5,
   onRetry,
   onCreateStory,
@@ -78,9 +79,11 @@ export default function StoryBar({
     );
   }
 
-  const ownGroupIndex = groups.findIndex((g) => g.isOwn);
+  const ownGroupIndex = groups.findIndex(
+    (g) => g.isOwn || (user?.id && String(g.user?.id) === String(user.id))
+  );
   const ownGroup = ownGroupIndex >= 0 ? groups[ownGroupIndex] : null;
-  const otherGroups = groups.filter((g) => !g.isOwn);
+  const otherGroups = groups.filter((_, idx) => idx !== ownGroupIndex);
   const limitReached = myActiveCount >= dailyLimit;
 
   function handleOwnPrimaryClick() {
@@ -110,24 +113,35 @@ export default function StoryBar({
                 ownGroup?.stories?.length ? "ring-own" : "ring-empty"
               }`}
               onClick={handleOwnPrimaryClick}
-              disabled={!ownGroup && (!isOnline || limitReached)}
+              disabled={!(ownGroup?.stories?.length) && (!isOnline || limitReached)}
               title={
                 !isOnline
                   ? "Connect to the internet to create a story"
-                  : !ownGroup && limitReached
+                  : !(ownGroup?.stories?.length) && limitReached
                     ? `Daily limit reached (${dailyLimit}/${dailyLimit})`
-                    : ownGroup
+                    : ownGroup?.stories?.length
                       ? "View your story"
                       : "Create your story"
               }
               aria-label={
-                ownGroup ? "View your story" : "Create your story"
+                ownGroup?.stories?.length ? "View your story" : "Create your story"
               }
             >
               <span className="story-avatar-inner">
                 <Avatar name={user.name} src={user.avatar} size="fill" />
               </span>
             </button>
+
+            {ownGroup && unreadRepliesCount > 0 ? (
+              <span
+                className="story-unread-badge"
+                aria-label={`${unreadRepliesCount} unread ${
+                  unreadRepliesCount === 1 ? "reply" : "replies"
+                }`}
+              >
+                {unreadRepliesCount > 9 ? "9+" : unreadRepliesCount}
+              </span>
+            ) : null}
 
             <button
               type="button"

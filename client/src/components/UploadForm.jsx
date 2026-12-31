@@ -1,16 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
 import { normalizePickedFile } from "../utils/files.js";
+import {
+  COURSE_SUGGESTIONS,
+  mergeOptionValues,
+  YEAR_OPTIONS,
+} from "../utils/formOptions.js";
+import Combobox from "./Combobox.jsx";
+import Select from "./Select.jsx";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
-
-const YEAR_OPTIONS = [
-  "1st Year",
-  "2nd Year",
-  "3rd Year",
-  "4th Year",
-  "Postgrad",
-];
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -21,12 +20,21 @@ function formatBytes(bytes) {
 export default function UploadForm({
   user,
   isOnline = true,
+  filterOptions,
   onUploaded,
   onQueueOffline,
   onCancel,
   onApiUnreachable,
   createPostFn,
 }) {
+  const courseSuggestions = useMemo(
+    () => mergeOptionValues(COURSE_SUGGESTIONS, filterOptions?.courses),
+    [filterOptions?.courses]
+  );
+  const subjectSuggestions = useMemo(
+    () => mergeOptionValues([], filterOptions?.subjects),
+    [filterOptions?.subjects]
+  );
   const [title, setTitle] = useState("");
   const [subject, setSubject] = useState("");
   const [course, setCourse] = useState(user?.course || "");
@@ -221,14 +229,15 @@ export default function UploadForm({
 
         <div className="field">
           <label htmlFor="post-subject">Subject</label>
-          <input
+          <Combobox
             id="post-subject"
             name="subject"
-            type="text"
             placeholder="e.g. DBMS"
             value={subject}
-            onChange={(e) => setSubject(e.target.value)}
+            onChange={setSubject}
+            options={subjectSuggestions}
             maxLength={80}
+            ariaLabel="Subject"
             required
           />
         </div>
@@ -236,33 +245,30 @@ export default function UploadForm({
         <div className="field-row">
           <div className="field">
             <label htmlFor="post-course">Course</label>
-            <input
+            <Combobox
               id="post-course"
               name="course"
-              type="text"
               placeholder="e.g. B.Tech CSE"
               value={course}
-              onChange={(e) => setCourse(e.target.value)}
+              onChange={setCourse}
+              options={courseSuggestions}
               maxLength={80}
+              ariaLabel="Course"
               required
             />
           </div>
 
           <div className="field">
             <label htmlFor="post-year">Year</label>
-            <select
+            <Select
               id="post-year"
               name="year"
               value={year}
-              onChange={(e) => setYear(e.target.value)}
+              onChange={setYear}
+              options={YEAR_OPTIONS}
+              ariaLabel="Year"
               required
-            >
-              {YEAR_OPTIONS.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr}
-                </option>
-              ))}
-            </select>
+            />
           </div>
         </div>
 

@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchStoryViewers, resolveFileUrl } from "../api/api.js";
+import {
+  fetchStoryLikes,
+  fetchStoryReplies,
+  fetchStoryViewers,
+  resolveFileUrl,
+} from "../api/api.js";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
 import {
   formatStoryTag,
@@ -11,6 +16,8 @@ import { formatRelativeTime } from "../utils/time.js";
 import Avatar from "./Avatar.jsx";
 
 const HOLD_THRESHOLD_MS = 180;
+const DOUBLE_TAP_WINDOW_MS = 260;
+const DOUBLE_TAP_MAX_DIST_PX = 64;
 const HORIZONTAL_SWIPE_LOCK_PX = 10;
 const SWIPE_DISTANCE_RATIO = 0.25; // 25% of viewer width
 const SWIPE_FLICK_VELOCITY = 0.45; // px/ms
@@ -18,7 +25,9 @@ const SWIPE_FLICK_MIN_PX = 28;
 const SLIDE_MS = 300;
 const CROSSFADE_MS = 150;
 const TAP_FLASH_MS = 220;
+const BIG_HEART_MS = 700;
 const REDUCED_MOTION_FADE_MS = 150;
+const REPLY_MAX_CHARS = 200;
 
 function usePrefersReducedMotion() {
   const [reduced, setReduced] = useState(() =>
@@ -38,11 +47,60 @@ function usePrefersReducedMotion() {
   return reduced;
 }
 
+function HeartIcon({ filled = false, size = 20 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill={filled ? "currentColor" : "none"}
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+    >
+      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
+    </svg>
+  );
+}
+
+function EyeIcon({ size = 16 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+    >
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function ReplyIcon({ size = 15 }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+    >
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+
 function StoryPanel({
   group,
   story,
   storyIdx,
-  progress, // 0..1 for active story
+  progress,
   isActivePanel,
   imageReady,
   imageError,
@@ -50,18 +108,32 @@ function StoryPanel({
   onImageLoad,
   onImageError,
   isOwn,
+  isOnline,
   menuOpen,
   menuRef,
   onToggleMenu,
   onDeleteStory,
   onReportStory,
   onClose,
-  onOpenViewers,
+  onOpenInsights,
+  // Non-owner reply & like bar
+  replyText,
+  onReplyTextChange,
+  onReplyFocus,
+  onReplyBlur,
+  onReplySubmit,
+  replySubmitting,
+  replyError,
+  replyInputRef,
+  likePopKey,
+  onHeartClick,
+  keyboardOffset,
 }) {
   if (!group || !story) return null;
 
   const mediaUrl = story.type === "image" ? resolveFileUrl(story.mediaUrl) : "";
   const tagText = formatStoryTag(story.tag);
+  const offlineTitle = "Connect to the internet to like or reply";
 
   return (
     <div
@@ -221,7 +293,7 @@ function StoryPanel({
         ) : null}
       </div>
 
-      {/* Footer for owner's "Seen by N" */}
+      {/* Bottom bar: owner insights OR non-owner reply input + heart */}
       {isActivePanel && isOwn ? (
         <footer
           className="story-viewer-footer"
@@ -230,15 +302,89 @@ function StoryPanel({
         >
           <button
             type="button"
-            className="story-seen-btn"
-            onClick={onOpenViewers}
+            className="story-insights-btn"
+            onClick={() => onOpenInsights?.("viewers")}
+            aria-label={`Viewers ${story.viewersCount ?? 0}, Likes ${story.likeCount ?? 0}, Replies ${story.repliesCount ?? 0}`}
           >
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-            <span>Seen by {story.viewersCount ?? 0}</span>
+            <span className="story-insight-stat">
+              <EyeIcon size={16} />
+              <span>{story.viewersCount ?? 0}</span>
+            </span>
+            <span className="story-insight-sep" aria-hidden="true">·</span>
+            <span className="story-insight-stat">
+              <HeartIcon filled={Boolean(story.likeCount > 0)} size={15} />
+              <span>{story.likeCount ?? 0}</span>
+            </span>
+            <span className="story-insight-sep" aria-hidden="true">·</span>
+            <span className="story-insight-stat">
+              <ReplyIcon size={14} />
+              <span>{story.repliesCount ?? 0}</span>
+              {story.unreadRepliesCount > 0 ? (
+                <span className="story-insight-unread-dot" aria-hidden="true" />
+              ) : null}
+            </span>
           </button>
+        </footer>
+      ) : null}
+
+      {isActivePanel && !isOwn ? (
+        <footer
+          className="story-viewer-footer story-reply-footer"
+          style={
+            keyboardOffset > 0
+              ? { bottom: `${keyboardOffset}px` }
+              : undefined
+          }
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+        >
+          {replyError ? (
+            <p className="story-reply-error" role="alert">
+              {replyError}
+            </p>
+          ) : null}
+          <form className="story-reply-bar" onSubmit={onReplySubmit} noValidate>
+            <input
+              ref={replyInputRef}
+              type="text"
+              className="story-reply-input"
+              maxLength={REPLY_MAX_CHARS}
+              placeholder={isOnline ? "Send message..." : "Offline — replies paused"}
+              aria-label="Send message"
+              value={replyText}
+              disabled={!isOnline || replySubmitting}
+              title={!isOnline ? offlineTitle : undefined}
+              onFocus={onReplyFocus}
+              onBlur={onReplyBlur}
+              onChange={(e) => onReplyTextChange(e.target.value)}
+            />
+            {replyText.trim() ? (
+              <button
+                type="submit"
+                className="story-send-btn"
+                disabled={!isOnline || replySubmitting}
+                title={!isOnline ? offlineTitle : "Send reply"}
+              >
+                {replySubmitting ? "..." : "Send"}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={`story-heart-btn ${story.liked ? "liked" : ""}`}
+              aria-label={story.liked ? "Unlike story" : "Like story"}
+              aria-pressed={Boolean(story.liked)}
+              disabled={!isOnline}
+              title={!isOnline ? offlineTitle : story.liked ? "Unlike" : "Like"}
+              onClick={onHeartClick}
+            >
+              <span
+                key={likePopKey}
+                className={likePopKey > 0 ? "story-heart-pop" : ""}
+              >
+                <HeartIcon filled={Boolean(story.liked)} size={22} />
+              </span>
+            </button>
+          </form>
         </footer>
       ) : null}
     </div>
@@ -256,9 +402,16 @@ export default function StoryViewer({
   onNavigate,
   onClose,
   onStoryDisplayed,
+  onLikeStory,
+  onSendReply,
+  onRepliesRead,
+  onSyncStoryCounts,
+  onDeleteReply,
+  onReportReply,
   onDeleteStory,
   onReportStory,
   onViewersSheetChange,
+  deletedReplyId = "",
 }) {
   const prefersReducedMotion = usePrefersReducedMotion();
 
@@ -271,31 +424,54 @@ export default function StoryViewer({
   // Horizontal dual-panel drag & slide state (no vertical gestures).
   const [dragX, setDragX] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [slideState, setSlideState] = useState(null); // { kind: "user", dir: "next" | "prev" | "snap", targetGroupIdx, targetStoryIdx } | { kind: "fade" } | null
-  const [crossfadePrev, setCrossfadePrev] = useState(null); // outgoing story during 150ms same-user crossfade
+  const [slideState, setSlideState] = useState(null);
+  const [crossfadePrev, setCrossfadePrev] = useState(null);
   const [incomingStoryFade, setIncomingStoryFade] = useState(false);
   const [reducedFadeOut, setReducedFadeOut] = useState(false);
-  const [tapFlash, setTapFlash] = useState(null); // { side: "left" | "right", key: number } | null
+  const [tapFlash, setTapFlash] = useState(null);
 
-  const [viewersOpen, setViewersOpen] = useState(false);
+  // Like / double-tap / reply state
+  const [likePopKey, setLikePopKey] = useState(0);
+  const [bigHeartKey, setBigHeartKey] = useState(0);
+  const [replyText, setReplyText] = useState("");
+  const [replyFocused, setReplyFocused] = useState(false);
+  const [replySubmitting, setReplySubmitting] = useState(false);
+  const [replyError, setReplyError] = useState("");
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+
+  // Owner 3-tab Insights bottom sheet (Viewers / Likes / Replies)
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [insightsTab, setInsightsTab] = useState("viewers");
   const [viewers, setViewers] = useState([]);
   const [viewersLoading, setViewersLoading] = useState(false);
   const [viewersError, setViewersError] = useState("");
+  const [likesList, setLikesList] = useState([]);
+  const [likesLoading, setLikesLoading] = useState(false);
+  const [likesError, setLikesError] = useState("");
+  const [repliesList, setRepliesList] = useState([]);
+  const [repliesLoading, setRepliesLoading] = useState(false);
+  const [repliesError, setRepliesError] = useState("");
 
   const elapsedRef = useRef(0);
   const lastFrameRef = useRef(null);
   const rafRef = useRef(null);
   const holdTimerRef = useRef(null);
+  const singleTapTimerRef = useRef(null);
+  const lastTapRef = useRef(null);
   const transitionTimerRef = useRef(null);
   const flashTimerRef = useRef(null);
+  const bigHeartTimerRef = useRef(null);
   const pointerStateRef = useRef(null);
   const isTransitioningRef = useRef(false);
   const touchStartRef = useRef(null);
   const stageRef = useRef(null);
   const menuRef = useRef(null);
   const imgRef = useRef(null);
+  const replyInputRef = useRef(null);
   const markedSeenIdsRef = useRef(new Set());
   const viewersReqRef = useRef(0);
+  const likesReqRef = useRef(0);
+  const repliesReqRef = useRef(0);
   const flashSeqRef = useRef(0);
 
   const currentGroup = open ? groups[groupIndex] || null : null;
@@ -306,11 +482,9 @@ export default function StoryViewer({
       String(currentUser.id) === String(currentStory.user.id)
   );
 
-  // Neighbor groups for dual-panel drag & boundary tap slides.
   const nextGroup = open && groupIndex + 1 < groups.length ? groups[groupIndex + 1] : null;
   const prevGroup = open && groupIndex > 0 ? groups[groupIndex - 1] : null;
 
-  // Determine exact target story for neighbor panels depending on swipe vs boundary tap.
   const nextTargetStoryIdx =
     slideState?.kind === "user" && slideState.dir === "next"
       ? slideState.targetStoryIdx
@@ -323,11 +497,40 @@ export default function StoryViewer({
   const nextStoryObj = nextGroup?.stories?.[nextTargetStoryIdx] || null;
   const prevStoryObj = prevGroup?.stories?.[prevTargetStoryIdx] || null;
 
-  // Expose overlay state so Android back closes viewers sheet / menu first, then viewer.
+  // Remove deleted reply immediately from open owner Replies tab.
   useEffect(() => {
-    onViewersSheetChange?.(viewersOpen || menuOpen, () => {
-      if (viewersOpen) {
-        setViewersOpen(false);
+    if (!deletedReplyId) return;
+    setRepliesList((prev) => prev.filter((item) => item.id !== deletedReplyId));
+  }, [deletedReplyId]);
+
+  // Track mobile keyboard height using visualViewport so reply input stays above it.
+  useEffect(() => {
+    if (!open || !window.visualViewport) {
+      setKeyboardOffset(0);
+      return undefined;
+    }
+
+    function updateOffset() {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const diff = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardOffset(diff > 60 ? diff : 0);
+    }
+
+    updateOffset();
+    window.visualViewport.addEventListener("resize", updateOffset);
+    window.visualViewport.addEventListener("scroll", updateOffset);
+    return () => {
+      window.visualViewport?.removeEventListener("resize", updateOffset);
+      window.visualViewport?.removeEventListener("scroll", updateOffset);
+    };
+  }, [open]);
+
+  // Expose overlay state so Android back closes insights sheet / menu first, then viewer.
+  useEffect(() => {
+    onViewersSheetChange?.(insightsOpen || menuOpen, () => {
+      if (insightsOpen) {
+        setInsightsOpen(false);
         return true;
       }
       if (menuOpen) {
@@ -336,7 +539,14 @@ export default function StoryViewer({
       }
       return false;
     });
-  }, [viewersOpen, menuOpen, onViewersSheetChange]);
+  }, [insightsOpen, menuOpen, onViewersSheetChange]);
+
+  const cancelPendingSingleTap = useCallback(() => {
+    if (singleTapTimerRef.current) {
+      clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = null;
+    }
+  }, []);
 
   const triggerTapFlash = useCallback((side) => {
     if (flashTimerRef.current) {
@@ -349,6 +559,19 @@ export default function StoryViewer({
       setTapFlash((prev) => (prev?.key === key ? null : prev));
       flashTimerRef.current = null;
     }, TAP_FLASH_MS);
+  }, []);
+
+  const triggerBigHeart = useCallback(() => {
+    if (bigHeartTimerRef.current) {
+      clearTimeout(bigHeartTimerRef.current);
+      bigHeartTimerRef.current = null;
+    }
+    const nextKey = Date.now();
+    setBigHeartKey(nextKey);
+    bigHeartTimerRef.current = setTimeout(() => {
+      setBigHeartKey((prev) => (prev === nextKey ? 0 : prev));
+      bigHeartTimerRef.current = null;
+    }, BIG_HEART_MS);
   }, []);
 
   const clearTransitionTimers = useCallback(() => {
@@ -378,6 +601,7 @@ export default function StoryViewer({
     (targetGroupIdx, targetStoryIdx, direction) => {
       if (isTransitioningRef.current) return;
       isTransitioningRef.current = true;
+      cancelPendingSingleTap();
       setMenuOpen(false);
       setIsHolding(false);
       setIsDragging(false);
@@ -407,7 +631,7 @@ export default function StoryViewer({
         finishUserSwitch(targetGroupIdx, targetStoryIdx);
       }, SLIDE_MS);
     },
-    [clearTransitionTimers, finishUserSwitch, prefersReducedMotion]
+    [cancelPendingSingleTap, clearTransitionTimers, finishUserSwitch, prefersReducedMotion]
   );
 
   const snapBackToCurrent = useCallback(
@@ -432,6 +656,7 @@ export default function StoryViewer({
     (nextStoryIdx) => {
       if (isTransitioningRef.current || !currentGroup || !currentStory) return;
       isTransitioningRef.current = true;
+      cancelPendingSingleTap();
       setMenuOpen(false);
       setIsHolding(false);
       clearTransitionTimers();
@@ -451,7 +676,7 @@ export default function StoryViewer({
         transitionTimerRef.current = null;
       }, CROSSFADE_MS);
     },
-    [clearTransitionTimers, currentGroup, currentStory, groupIndex, onNavigate, storyIndex]
+    [cancelPendingSingleTap, clearTransitionTimers, currentGroup, currentStory, groupIndex, onNavigate, storyIndex]
   );
 
   const restartCurrentStory = useCallback(() => {
@@ -460,7 +685,6 @@ export default function StoryViewer({
     setProgress(0);
   }, []);
 
-  // Next story (tap right 65% or 5s auto-advance).
   const goNext = useCallback(() => {
     if (isTransitioningRef.current) return;
     if (!currentGroup) {
@@ -472,11 +696,9 @@ export default function StoryViewer({
       return;
     }
     if (groupIndex + 1 < groups.length) {
-      // Right tap on last story of a user -> next user's FIRST story.
       startUserTransition(groupIndex + 1, 0, "next");
       return;
     }
-    // Very last story of the last user -> close viewer.
     onClose();
   }, [
     crossfadeToSameUserStory,
@@ -488,7 +710,6 @@ export default function StoryViewer({
     storyIndex,
   ]);
 
-  // Previous story (tap left 35%).
   const goPrev = useCallback(() => {
     if (isTransitioningRef.current) return;
     if (storyIndex > 0) {
@@ -496,12 +717,10 @@ export default function StoryViewer({
       return;
     }
     if (groupIndex > 0) {
-      // Left tap on first story of a user -> previous user's LAST story.
       const prevLen = groups[groupIndex - 1]?.stories?.length || 1;
       startUserTransition(groupIndex - 1, Math.max(0, prevLen - 1), "prev");
       return;
     }
-    // Very first story + left tap -> restart (do NOT close).
     restartCurrentStory();
   }, [
     crossfadeToSameUserStory,
@@ -512,47 +731,53 @@ export default function StoryViewer({
     storyIndex,
   ]);
 
-  // Swipe left = next user (starts at first story).
   const swipeNextUser = useCallback(() => {
     if (groupIndex + 1 < groups.length) {
       startUserTransition(groupIndex + 1, 0, "next");
     } else {
-      snapBackToCurrent();
+      snapBackToCurrent(-1);
     }
   }, [groupIndex, groups.length, snapBackToCurrent, startUserTransition]);
 
-  // Swipe right = previous user (lands on previous user's last story).
   const swipePrevUser = useCallback(() => {
     if (groupIndex > 0) {
       const prevLen = groups[groupIndex - 1]?.stories?.length || 1;
       startUserTransition(groupIndex - 1, Math.max(0, prevLen - 1), "prev");
     } else {
-      snapBackToCurrent();
+      snapBackToCurrent(1);
     }
   }, [groupIndex, groups, snapBackToCurrent, startUserTransition]);
 
-  // Reset per-story playback and image state when active story changes.
+  // Reset per-story state when active story changes.
   useEffect(() => {
     elapsedRef.current = 0;
     lastFrameRef.current = null;
     setProgress(0);
     setMenuOpen(false);
-    setViewersOpen(false);
+    setInsightsOpen(false);
+    setReplyText("");
+    setReplyError("");
+    setReplyFocused(false);
     setImageError(false);
     setImageReady(currentStory?.type !== "image");
-  }, [currentStory?.id, currentStory?.type]);
+    lastTapRef.current = null;
+    cancelPendingSingleTap();
+  }, [currentStory?.id, currentStory?.type, cancelPendingSingleTap]);
 
   // Reset session state when viewer closes.
   useEffect(() => {
     if (!open) {
       markedSeenIdsRef.current.clear();
       clearTransitionTimers();
+      cancelPendingSingleTap();
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (bigHeartTimerRef.current) clearTimeout(bigHeartTimerRef.current);
       isTransitioningRef.current = false;
       pointerStateRef.current = null;
+      lastTapRef.current = null;
       setMenuOpen(false);
-      setViewersOpen(false);
+      setInsightsOpen(false);
       setIsHolding(false);
       setDragX(0);
       setIsDragging(false);
@@ -561,10 +786,15 @@ export default function StoryViewer({
       setIncomingStoryFade(false);
       setReducedFadeOut(false);
       setTapFlash(null);
+      setBigHeartKey(0);
+      setReplyText("");
+      setReplyFocused(false);
+      setReplyError("");
+      setKeyboardOffset(0);
     }
-  }, [clearTransitionTimers, open]);
+  }, [cancelPendingSingleTap, clearTransitionTimers, open]);
 
-  // Mark text stories seen ONLY when actually displayed & settled (not mid-transition).
+  // Mark text stories seen only when active and settled.
   const isSettled = !slideState && !reducedFadeOut;
   useEffect(() => {
     if (!open || !isSettled || !currentStory || currentStory.type !== "text") return;
@@ -586,7 +816,7 @@ export default function StoryViewer({
     }
   }, [open, isSettled, currentStory, onStoryDisplayed]);
 
-  // Preload next story (same user), next user's first story, and previous user's last story.
+  // Preload neighbor images.
   useEffect(() => {
     if (!open || !currentGroup) return;
     const urls = new Set();
@@ -611,7 +841,7 @@ export default function StoryViewer({
     }
   }, [open, currentGroup, nextGroup, prevGroup, storyIndex]);
 
-  // Lock background page scroll (html + body) while viewer is open & handle Escape / Arrow keys.
+  // Lock background page scroll while viewer is open & handle Escape / Arrow keys.
   useEffect(() => {
     if (!open) return undefined;
     const prevHtmlOverflow = document.documentElement.style.overflow;
@@ -625,18 +855,33 @@ export default function StoryViewer({
 
     function onKeyDown(event) {
       if (modalOpenAbove) return;
+      const inInput =
+        event.target?.tagName === "INPUT" || event.target?.tagName === "TEXTAREA";
+
       if (event.key === "Escape") {
-        if (viewersOpen) {
-          setViewersOpen(false);
+        if (insightsOpen) {
+          setInsightsOpen(false);
         } else if (menuOpen) {
           setMenuOpen(false);
+        } else if (inInput) {
+          replyInputRef.current?.blur();
         } else {
           onClose();
         }
-      } else if (event.key === "ArrowRight" && !viewersOpen && !menuOpen) {
+      } else if (
+        event.key === "ArrowRight" &&
+        !insightsOpen &&
+        !menuOpen &&
+        !inInput
+      ) {
         triggerTapFlash("right");
         goNext();
-      } else if (event.key === "ArrowLeft" && !viewersOpen && !menuOpen) {
+      } else if (
+        event.key === "ArrowLeft" &&
+        !insightsOpen &&
+        !menuOpen &&
+        !inInput
+      ) {
         triggerTapFlash("left");
         goPrev();
       }
@@ -650,23 +895,23 @@ export default function StoryViewer({
       document.body.style.overscrollBehavior = prevBodyOverscroll;
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open, modalOpenAbove, viewersOpen, menuOpen, onClose, goNext, goPrev, triggerTapFlash]);
+  }, [open, modalOpenAbove, insightsOpen, menuOpen, onClose, goNext, goPrev, triggerTapFlash]);
 
-  // Block browser horizontal back-swipe / pull-to-refresh inside viewer (allow viewers sheet scroll).
+  // Block browser horizontal back-swipe / pull-to-refresh inside viewer (allow sheet & footer input).
   useEffect(() => {
     if (!open) return undefined;
     const stageEl = stageRef.current;
     if (!stageEl) return undefined;
 
     function onTouchStart(event) {
-      if (event.target.closest(".story-viewers-sheet")) return;
+      if (event.target.closest(".story-viewers-sheet, .story-viewer-footer")) return;
       const touch = event.touches?.[0];
       if (!touch) return;
       touchStartRef.current = { x: touch.clientX, y: touch.clientY };
     }
 
     function onTouchMove(event) {
-      if (event.target.closest(".story-viewers-sheet")) return;
+      if (event.target.closest(".story-viewers-sheet, .story-viewer-footer")) return;
       const start = touchStartRef.current;
       const touch = event.touches?.[0];
       if (!start || !touch) return;
@@ -706,6 +951,7 @@ export default function StoryViewer({
     return () => document.removeEventListener("pointerdown", handleOutside);
   }, [menuOpen]);
 
+  // Timer pauses on hold, drag, slide/crossfade, menu, insights sheet, reply input focus, keyboard, modal above, or image loading.
   const isPaused =
     !open ||
     !currentStory ||
@@ -714,11 +960,13 @@ export default function StoryViewer({
     Boolean(slideState) ||
     Boolean(crossfadePrev) ||
     menuOpen ||
-    viewersOpen ||
+    insightsOpen ||
+    replyFocused ||
+    replySubmitting ||
+    keyboardOffset > 0 ||
     modalOpenAbove ||
     (currentStory.type === "image" && !imageReady && !imageError);
 
-  // Smooth 5-second progress bar animation via requestAnimationFrame.
   useEffect(() => {
     if (isPaused) {
       lastFrameRef.current = null;
@@ -756,15 +1004,17 @@ export default function StoryViewer({
     };
   }, [isPaused, goNext]);
 
-  // Cleanup timers on unmount.
   useEffect(() => {
     return () => {
       if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
       if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (bigHeartTimerRef.current) clearTimeout(bigHeartTimerRef.current);
     };
   }, []);
 
+  // Loaders for the 3-tab owner Insights sheet.
   const loadViewers = useCallback(async () => {
     if (!currentStory?.id || !isOnline) return;
     const reqId = ++viewersReqRef.current;
@@ -773,7 +1023,9 @@ export default function StoryViewer({
     try {
       const data = await fetchStoryViewers(currentStory.id);
       if (reqId !== viewersReqRef.current) return;
-      setViewers(data.viewers || []);
+      const list = data.viewers || [];
+      setViewers(list);
+      onSyncStoryCounts?.(currentStory.id, { viewersCount: list.length });
     } catch (err) {
       if (reqId !== viewersReqRef.current) return;
       logDevError("Load story viewers", err);
@@ -783,21 +1035,117 @@ export default function StoryViewer({
         setViewersLoading(false);
       }
     }
-  }, [currentStory?.id, isOnline]);
+  }, [currentStory?.id, isOnline, onSyncStoryCounts]);
 
-  function handleOpenViewers() {
+  const loadLikes = useCallback(async () => {
+    if (!currentStory?.id || !isOnline) return;
+    const reqId = ++likesReqRef.current;
+    setLikesLoading(true);
+    setLikesError("");
+    try {
+      const data = await fetchStoryLikes(currentStory.id);
+      if (reqId !== likesReqRef.current) return;
+      const list = data.likes || [];
+      setLikesList(list);
+      onSyncStoryCounts?.(currentStory.id, { likeCount: list.length });
+    } catch (err) {
+      if (reqId !== likesReqRef.current) return;
+      logDevError("Load story likes", err);
+      setLikesError(getFriendlyError(err));
+    } finally {
+      if (reqId === likesReqRef.current) {
+        setLikesLoading(false);
+      }
+    }
+  }, [currentStory?.id, isOnline, onSyncStoryCounts]);
+
+  const loadReplies = useCallback(async () => {
+    if (!currentStory?.id || !isOnline) return;
+    const reqId = ++repliesReqRef.current;
+    setRepliesLoading(true);
+    setRepliesError("");
+    try {
+      const data = await fetchStoryReplies(currentStory.id);
+      if (reqId !== repliesReqRef.current) return;
+      const list = data.replies || [];
+      setRepliesList(list);
+      onRepliesRead?.(currentStory.id, list.length);
+    } catch (err) {
+      if (reqId !== repliesReqRef.current) return;
+      logDevError("Load story replies", err);
+      setRepliesError(getFriendlyError(err));
+    } finally {
+      if (reqId === repliesReqRef.current) {
+        setRepliesLoading(false);
+      }
+    }
+  }, [currentStory?.id, isOnline, onRepliesRead]);
+
+  function handleOpenInsights(initialTab = "viewers") {
     setMenuOpen(false);
-    setViewersOpen(true);
-    loadViewers();
+    setInsightsTab(initialTab);
+    setInsightsOpen(true);
+    if (initialTab === "likes") {
+      loadLikes();
+    } else if (initialTab === "replies") {
+      loadReplies();
+    } else {
+      loadViewers();
+    }
+  }
+
+  function handleInsightsTabChange(tab) {
+    setInsightsTab(tab);
+    if (tab === "viewers") {
+      loadViewers();
+    } else if (tab === "likes") {
+      loadLikes();
+    } else if (tab === "replies") {
+      loadReplies();
+    }
+  }
+
+  function handleHeartClick() {
+    if (!isOnline || !currentStory || isOwn) return;
+    setLikePopKey((k) => k + 1);
+    onLikeStory?.(currentStory, { onlyLike: false });
+  }
+
+  async function handleReplySubmit(event) {
+    event.preventDefault();
+    if (!isOnline || !currentStory || isOwn || replySubmitting) return;
+    setReplyError("");
+
+    const trimmed = replyText.trim();
+    if (!trimmed) {
+      setReplyError("Please write a message before sending.");
+      return;
+    }
+    if (trimmed.length > REPLY_MAX_CHARS) {
+      setReplyError(`Reply cannot exceed ${REPLY_MAX_CHARS} characters.`);
+      return;
+    }
+
+    setReplySubmitting(true);
+    try {
+      await onSendReply?.(currentStory, trimmed);
+      setReplyText("");
+      setReplyFocused(false);
+      replyInputRef.current?.blur();
+    } catch (err) {
+      logDevError("Send story reply", err);
+      setReplyError(getFriendlyError(err));
+    } finally {
+      setReplySubmitting(false);
+    }
   }
 
   function handleStagePointerDown(event) {
-    if (viewersOpen || modalOpenAbove || isTransitioningRef.current) return;
-    // Ignore secondary touches during multi-touch.
+    if (insightsOpen || modalOpenAbove || isTransitioningRef.current) return;
     if (pointerStateRef.current) return;
     if (
       event.target.closest(
-        "button, a, input, [role='menu'], .story-viewer-header, .story-viewer-footer, .story-menu-dropdown, .story-viewers-sheet"
+        "button, a, input, form, textarea, [role='menu'], .story-viewer-header, .story-viewer-footer, .story-menu-dropdown, .story-viewers-sheet"
       )
     ) {
       return;
@@ -823,6 +1171,7 @@ export default function StoryViewer({
     holdTimerRef.current = setTimeout(() => {
       if (pointerStateRef.current && !pointerStateRef.current.swipingX) {
         pointerStateRef.current.held = true;
+        cancelPendingSingleTap();
         setIsHolding(true);
       }
     }, HOLD_THRESHOLD_MS);
@@ -835,13 +1184,13 @@ export default function StoryViewer({
     const dx = event.clientX - state.startX;
     const dy = event.clientY - state.startY;
 
-    // Only recognize horizontal drags; zero vertical movement.
     if (
       !state.swipingX &&
       Math.abs(dx) > HORIZONTAL_SWIPE_LOCK_PX &&
       Math.abs(dx) > Math.abs(dy)
     ) {
       state.swipingX = true;
+      cancelPendingSingleTap();
       if (holdTimerRef.current) {
         clearTimeout(holdTimerRef.current);
         holdTimerRef.current = null;
@@ -914,29 +1263,71 @@ export default function StoryViewer({
     setIsDragging(false);
     setDragX(0);
 
+    // If reply input was focused, tapping the story dismisses keyboard / resumes timer.
+    if (replyFocused) {
+      replyInputRef.current?.blur();
+      return;
+    }
+
     if (menuOpen) {
       setMenuOpen(false);
       return;
     }
 
-    // Long hold must NEVER trigger a tap.
     if (wasHeld || absDx >= 14 || absDy >= 14 || isTransitioningRef.current) {
       return;
     }
 
-    // Left 35% = previous story; Right 65% = next story.
-    if (tapX < width * 0.35) {
-      triggerTapFlash("left");
+    const side = tapX < width * 0.35 ? "left" : "right";
+
+    // On non-owner online stories, detect double-tap to like with a big centered heart burst.
+    if (!isOwn && isOnline) {
+      const now = Date.now();
+      const prevTap = lastTapRef.current;
+      const dist = prevTap
+        ? Math.hypot(event.clientX - prevTap.x, event.clientY - prevTap.y)
+        : Infinity;
+
+      if (
+        prevTap &&
+        now - prevTap.time <= DOUBLE_TAP_WINDOW_MS &&
+        dist <= DOUBLE_TAP_MAX_DIST_PX
+      ) {
+        cancelPendingSingleTap();
+        lastTapRef.current = null;
+        triggerBigHeart();
+        setLikePopKey((k) => k + 1);
+        onLikeStory?.(currentStory, { onlyLike: true });
+        return;
+      }
+
+      lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
+      cancelPendingSingleTap();
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        lastTapRef.current = null;
+        if (isTransitioningRef.current) return;
+        triggerTapFlash(side);
+        if (side === "left") {
+          goPrev();
+        } else {
+          goNext();
+        }
+      }, DOUBLE_TAP_WINDOW_MS);
+      return;
+    }
+
+    // Own story or offline: navigate immediately with zero delay.
+    triggerTapFlash(side);
+    if (side === "left") {
       goPrev();
     } else {
-      triggerTapFlash("right");
       goNext();
     }
   }
 
   if (!open || !currentGroup || !currentStory) return null;
 
-  // Dual-panel track transform (strictly translateX, zero layout changes).
   let trackTransform = "translateX(0px)";
   let trackTransition = "none";
 
@@ -994,7 +1385,6 @@ export default function StoryViewer({
         onPointerUp={handleStagePointerEnd}
         onPointerCancel={handleStagePointerEnd}
       >
-        {/* Horizontal translateX track holding active + neighbor user panels */}
         <div
           className="story-user-track"
           style={{
@@ -1017,7 +1407,6 @@ export default function StoryViewer({
           ) : null}
 
           <div className="story-user-panel story-panel-current">
-            {/* Outgoing story layer during 150ms same-user crossfade */}
             {crossfadePrev ? (
               <div className="story-crossfade-out" aria-hidden="true">
                 <StoryPanel
@@ -1052,6 +1441,7 @@ export default function StoryViewer({
                   setImageReady(false);
                 }}
                 isOwn={isOwn}
+                isOnline={isOnline}
                 menuOpen={menuOpen}
                 menuRef={menuRef}
                 onToggleMenu={(val) =>
@@ -1060,7 +1450,21 @@ export default function StoryViewer({
                 onDeleteStory={onDeleteStory}
                 onReportStory={onReportStory}
                 onClose={onClose}
-                onOpenViewers={handleOpenViewers}
+                onOpenInsights={handleOpenInsights}
+                replyText={replyText}
+                onReplyTextChange={(val) => {
+                  setReplyText(val);
+                  if (replyError) setReplyError("");
+                }}
+                onReplyFocus={() => setReplyFocused(true)}
+                onReplyBlur={() => setReplyFocused(false)}
+                onReplySubmit={handleReplySubmit}
+                replySubmitting={replySubmitting}
+                replyError={replyError}
+                replyInputRef={replyInputRef}
+                likePopKey={likePopKey}
+                onHeartClick={handleHeartClick}
+                keyboardOffset={keyboardOffset}
               />
             </div>
           </div>
@@ -1080,7 +1484,18 @@ export default function StoryViewer({
           ) : null}
         </div>
 
-        {/* Subtle visual tap highlight on tapped side (left 35% / right 65%) */}
+        {/* Big centered heart burst on double-tap */}
+        {bigHeartKey > 0 ? (
+          <div
+            key={bigHeartKey}
+            className="story-big-heart"
+            aria-hidden="true"
+          >
+            <HeartIcon filled size={96} />
+          </div>
+        ) : null}
+
+        {/* Subtle visual tap highlight on tapped side */}
         {tapFlash ? (
           <div
             key={tapFlash.key}
@@ -1089,78 +1504,230 @@ export default function StoryViewer({
           />
         ) : null}
 
-        {/* Viewers Bottom Sheet (owner only, fade-only inside viewer) */}
-        {viewersOpen ? (
+        {/* Owner Insights Bottom Sheet: Viewers / Likes / Replies (fade-only inside viewer) */}
+        {insightsOpen ? (
           <div
             className="comment-sheet-backdrop story-viewers-backdrop"
-            onClick={() => setViewersOpen(false)}
+            onClick={() => setInsightsOpen(false)}
           >
             <section
               className="comment-sheet story-viewers-sheet"
-              style={{ height: "55dvh" }}
+              style={{ height: "62dvh" }}
               onClick={(e) => e.stopPropagation()}
-              aria-label="Story viewers"
+              aria-label="Story insights"
             >
               <div className="comment-sheet-drag-zone">
-                <div className="sheet-drag-handle" aria-hidden="true" />
                 <header className="comment-sheet-header">
-                  <h3 className="comment-sheet-title">
-                    Seen by {viewersLoading ? currentStory.viewersCount ?? 0 : viewers.length}
-                  </h3>
+                  <h3 className="comment-sheet-title">Story Activity</h3>
                   <button
                     type="button"
                     className="sheet-close-btn"
-                    onClick={() => setViewersOpen(false)}
-                    aria-label="Close viewers"
+                    onClick={() => setInsightsOpen(false)}
+                    aria-label="Close activity"
                   >
                     ×
                   </button>
                 </header>
+
+                <div
+                  className="segmented story-insights-tabs"
+                  role="tablist"
+                  aria-label="Story activity tabs"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={insightsTab === "viewers"}
+                    className={`segmented-btn ${
+                      insightsTab === "viewers" ? "active" : ""
+                    }`}
+                    onClick={() => handleInsightsTabChange("viewers")}
+                  >
+                    Viewers ({currentStory.viewersCount ?? viewers.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={insightsTab === "likes"}
+                    className={`segmented-btn ${
+                      insightsTab === "likes" ? "active" : ""
+                    }`}
+                    onClick={() => handleInsightsTabChange("likes")}
+                  >
+                    Likes ({currentStory.likeCount ?? likesList.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={insightsTab === "replies"}
+                    className={`segmented-btn ${
+                      insightsTab === "replies" ? "active" : ""
+                    }`}
+                    onClick={() => handleInsightsTabChange("replies")}
+                  >
+                    Replies ({currentStory.repliesCount ?? repliesList.length})
+                  </button>
+                </div>
               </div>
 
               <div className="comment-sheet-body">
-                {viewersLoading ? (
-                  <div className="loading-panel">
-                    <div className="spinner" aria-hidden="true" />
-                  </div>
-                ) : viewersError ? (
-                  <div className="sheet-status-wrap">
-                    <p className="muted">{viewersError}</p>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      style={{ marginTop: "10px" }}
-                      onClick={loadViewers}
-                    >
-                      Try again
-                    </button>
-                  </div>
-                ) : viewers.length === 0 ? (
-                  <div className="sheet-empty-state">
-                    <p className="muted">No views yet</p>
-                  </div>
-                ) : (
-                  <div className="story-viewers-list">
-                    {viewers.map((viewer) => (
-                      <div key={viewer.id} className="story-viewer-row">
-                        <Avatar
-                          name={viewer.name}
-                          src={viewer.avatar}
-                          size="sm"
-                        />
-                        <div className="story-viewer-row-meta">
-                          <strong>{viewer.name}</strong>
-                          <span className="muted">
-                            {[viewer.course, viewer.year].filter(Boolean).join(" · ")}
+                {insightsTab === "viewers" ? (
+                  viewersLoading ? (
+                    <div className="loading-panel">
+                      <div className="spinner" aria-hidden="true" />
+                    </div>
+                  ) : viewersError ? (
+                    <div className="sheet-status-wrap">
+                      <p className="muted">{viewersError}</p>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ marginTop: "10px" }}
+                        onClick={loadViewers}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : viewers.length === 0 ? (
+                    <div className="sheet-empty-state">
+                      <p className="muted">No views yet</p>
+                    </div>
+                  ) : (
+                    <div className="story-viewers-list">
+                      {viewers.map((viewer) => (
+                        <div key={viewer.id} className="story-viewer-row">
+                          <Avatar
+                            name={viewer.name}
+                            src={viewer.avatar}
+                            size="sm"
+                          />
+                          <div className="story-viewer-row-meta">
+                            <strong>{viewer.name}</strong>
+                            <span className="muted">
+                              {[viewer.course, viewer.year].filter(Boolean).join(" · ")}
+                            </span>
+                          </div>
+                          <span className="comment-time">
+                            {formatRelativeTime(viewer.viewedAt)}
                           </span>
                         </div>
-                        <span className="comment-time">
-                          {formatRelativeTime(viewer.viewedAt)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )
+                ) : null}
+
+                {insightsTab === "likes" ? (
+                  likesLoading ? (
+                    <div className="loading-panel">
+                      <div className="spinner" aria-hidden="true" />
+                    </div>
+                  ) : likesError ? (
+                    <div className="sheet-status-wrap">
+                      <p className="muted">{likesError}</p>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ marginTop: "10px" }}
+                        onClick={loadLikes}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : likesList.length === 0 ? (
+                    <div className="sheet-empty-state">
+                      <p className="muted">No likes yet</p>
+                    </div>
+                  ) : (
+                    <div className="story-viewers-list">
+                      {likesList.map((liker) => (
+                        <div key={liker.id} className="story-viewer-row">
+                          <Avatar
+                            name={liker.name}
+                            src={liker.avatar}
+                            size="sm"
+                          />
+                          <div className="story-viewer-row-meta">
+                            <strong>{liker.name}</strong>
+                            <span className="muted">
+                              {[liker.course, liker.year].filter(Boolean).join(" · ")}
+                            </span>
+                          </div>
+                          <span className="story-row-heart" aria-label="Liked">
+                            <HeartIcon filled size={16} />
+                          </span>
+                          <span className="comment-time">
+                            {formatRelativeTime(liker.likedAt)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                ) : null}
+
+                {insightsTab === "replies" ? (
+                  repliesLoading ? (
+                    <div className="loading-panel">
+                      <div className="spinner" aria-hidden="true" />
+                    </div>
+                  ) : repliesError ? (
+                    <div className="sheet-status-wrap">
+                      <p className="muted">{repliesError}</p>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        style={{ marginTop: "10px" }}
+                        onClick={loadReplies}
+                      >
+                        Try again
+                      </button>
+                    </div>
+                  ) : repliesList.length === 0 ? (
+                    <div className="sheet-empty-state">
+                      <p className="muted">No replies yet</p>
+                    </div>
+                  ) : (
+                    <div className="story-viewers-list">
+                      {repliesList.map((reply) => (
+                        <article key={reply.id} className="comment-item">
+                          <div className="comment-header">
+                            <div className="comment-author-btn" style={{ cursor: "default" }}>
+                              <Avatar
+                                name={reply.from?.name}
+                                src={reply.from?.avatar}
+                                size="sm"
+                              />
+                              <span className="comment-author-name">
+                                {reply.from?.name || "Student"}
+                              </span>
+                            </div>
+                            <div className="comment-meta-right">
+                              <span className="comment-time">
+                                {formatRelativeTime(reply.createdAt)}
+                              </span>
+                              <button
+                                type="button"
+                                className="comment-report-btn"
+                                disabled={!isOnline}
+                                onClick={() => onReportReply?.(reply)}
+                              >
+                                Report
+                              </button>
+                              <button
+                                type="button"
+                                className="comment-delete-btn"
+                                disabled={!isOnline}
+                                onClick={() => onDeleteReply?.(reply)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                          <p className="comment-text">{reply.text}</p>
+                        </article>
+                      ))}
+                    </div>
+                  )
+                ) : null}
               </div>
             </section>
           </div>

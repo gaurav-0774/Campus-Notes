@@ -439,6 +439,40 @@ export function fetchStoryViewers(storyId) {
   return request(`/stories/${encodeURIComponent(storyId)}/viewers`);
 }
 
+export function toggleLikeStory(storyId) {
+  return request(`/stories/${encodeURIComponent(storyId)}/like`, {
+    method: "POST",
+  });
+}
+
+export function replyToStory(storyId, text) {
+  return request(`/stories/${encodeURIComponent(storyId)}/reply`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export function fetchStoryLikes(storyId) {
+  return request(`/stories/${encodeURIComponent(storyId)}/likes`);
+}
+
+export function fetchStoryReplies(storyId) {
+  return request(`/stories/${encodeURIComponent(storyId)}/replies`);
+}
+
+export function deleteStoryReply(replyId) {
+  return request(`/stories/replies/${encodeURIComponent(replyId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function reportStoryReply(replyId, payload) {
+  return request(`/stories/replies/${encodeURIComponent(replyId)}/report`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export function deleteStory(storyId) {
   return request(`/stories/${encodeURIComponent(storyId)}`, {
     method: "DELETE",

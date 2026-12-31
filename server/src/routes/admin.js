@@ -9,6 +9,7 @@ import { Post } from "../models/Post.js";
 import { Report } from "../models/Report.js";
 import { Story } from "../models/Story.js";
 import { StoryMediaCleanup } from "../models/StoryMediaCleanup.js";
+import { StoryReply } from "../models/StoryReply.js";
 import { User } from "../models/User.js";
 import { formatAdminUser, formatPost } from "../utils/formatters.js";
 import { ensureDbReady } from "../utils/http.js";
@@ -171,12 +172,45 @@ router.get("/reports", async (req, res, next) => {
           select: "name course year avatar role isBanned",
         },
       })
+      .populate({
+        path: "storyReply",
+        populate: {
+          path: "from",
+          select: "name course year avatar role isBanned",
+        },
+      })
       .lean();
 
     const postGroupMap = new Map();
     const commentReports = [];
+    const storyReplyReports = [];
 
     for (const rep of pendingReports) {
+      if (rep.targetType === "story_reply" && rep.storyReply) {
+        storyReplyReports.push({
+          id: rep._id,
+          targetType: "story_reply",
+          reason: rep.reason,
+          note: rep.note || "",
+          createdAt: rep.createdAt,
+          reporter: {
+            id: rep.reporter?._id || null,
+            name: rep.reporter?.name || "Unknown Student",
+          },
+          reply: {
+            id: rep.storyReply._id,
+            text: rep.storyReply.text,
+            storyId: rep.storyReply.story,
+            from: {
+              id: rep.storyReply.from?._id || null,
+              name: rep.storyReply.from?.name || "Unknown Student",
+              isBanned: Boolean(rep.storyReply.from?.isBanned),
+              role: rep.storyReply.from?.role || "student",
+            },
+          },
+        });
+        continue;
+      }
       if (rep.targetType === "comment" && rep.comment) {
         commentReports.push({
           id: rep._id,
@@ -245,6 +279,7 @@ router.get("/reports", async (req, res, next) => {
     return res.status(200).json({
       reports: postGroups,
       commentReports,
+      storyReplyReports,
     });
   } catch (error) {
     return next(error);
@@ -279,9 +314,15 @@ router.patch("/reports/:id", async (req, res, next) => {
     }
 
     const targetFilter =
-      report.targetType === "comment"
-        ? { targetType: "comment", comment: report.comment, status: "pending" }
-        : { targetType: "post", post: report.post, status: "pending" };
+      report.targetType === "story_reply"
+        ? {
+            targetType: "story_reply",
+            storyReply: report.storyReply,
+            status: "pending",
+          }
+        : report.targetType === "comment"
+          ? { targetType: "comment", comment: report.comment, status: "pending" }
+          : { targetType: "post", post: report.post, status: "pending" };
 
     if (action === "dismiss") {
       await Report.updateMany(targetFilter, { $set: { status: "dismissed" } });
@@ -324,6 +365,8 @@ router.patch("/reports/:id", async (req, res, next) => {
             await post.save();
           }
         }
+      } else if (report.targetType === "story_reply" && report.storyReply) {
+        await StoryReply.deleteOne({ _id: report.storyReply });
       }
       await Report.updateMany(targetFilter, { $set: { status: "resolved" } });
       return res.status(200).json({ message: "Content deleted and reports resolved." });
@@ -343,6 +386,11 @@ router.patch("/reports/:id", async (req, res, next) => {
         const comment = await Comment.findById(report.comment);
         if (comment) {
           targetUserId = comment.author;
+        }
+      } else if (report.targetType === "story_reply" && report.storyReply) {
+        const reply = await StoryReply.findById(report.storyReply);
+        if (reply) {
+          targetUserId = reply.from;
         }
       }
 
@@ -932,7 +980,16 @@ router.delete("/users/:id", async (req, res, next) => {
         );
       }
 
-      // d) Remove reports made by the user or targeting the user's posts/comments/stories
+      // d) Remove reports made by the user or targeting the user's posts/comments/stories/replies
+      const replyFilterOr = [{ from: targetUser._id }, { to: targetUser._id }];
+      if (userStoryIds.length > 0) {
+        replyFilterOr.push({ story: { $in: userStoryIds } });
+      }
+      const deletedReplies = await StoryReply.find({ $or: replyFilterOr })
+        .select("_id")
+        .lean();
+      const deletedReplyIds = deletedReplies.map((r) => r._id);
+
       const reportOr = [{ reporter: targetUser._id }];
       if (userPostIds.length > 0) {
         reportOr.push({ post: { $in: userPostIds } });
@@ -943,15 +1000,31 @@ router.delete("/users/:id", async (req, res, next) => {
       if (userStoryIds.length > 0) {
         reportOr.push({ story: { $in: userStoryIds } });
       }
+      if (deletedReplyIds.length > 0) {
+        reportOr.push({ storyReply: { $in: deletedReplyIds } });
+      }
       await Report.deleteMany({ $or: reportOr }, opts);
 
-      // d2) Remove user's stories and strip user from other stories' viewers
+      // d2) Remove user's stories, replies, and strip user from other stories' viewers/likes
+      if (deletedReplyIds.length > 0) {
+        await StoryReply.deleteMany({ _id: { $in: deletedReplyIds } }, opts);
+      }
       if (userStoryIds.length > 0) {
         await Story.deleteMany({ user: targetUser._id }, opts);
       }
       await Story.updateMany(
         { "viewers.user": targetUser._id },
         { $pull: { viewers: { user: targetUser._id } } },
+        opts
+      );
+      await Story.updateMany(
+        { "likes.user": targetUser._id },
+        { $pull: { likes: { user: targetUser._id } } },
+        opts
+      );
+      await Story.updateMany(
+        { likes: { $type: "array" } },
+        [{ $set: { likeCount: { $size: "$likes" } } }],
         opts
       );
 

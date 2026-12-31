@@ -61,6 +61,7 @@ export default function AdminPage({
 
   const [reports, setReports] = useState([]);
   const [commentReports, setCommentReports] = useState([]);
+  const [storyReplyReports, setStoryReplyReports] = useState([]);
   const [reportsLoading, setReportsLoading] = useState(true);
   const [reportsError, setReportsError] = useState(null);
 
@@ -108,6 +109,7 @@ export default function AdminPage({
       const data = await fetchAdminReports();
       setReports(data.reports || []);
       setCommentReports(data.commentReports || []);
+      setStoryReplyReports(data.storyReplyReports || []);
     } catch (err) {
       logDevError("Admin reports", err);
       if (err?.name === "ApiUnreachableError") {
@@ -485,7 +487,7 @@ export default function AdminPage({
           className={`segmented-btn ${activeTab === "reports" ? "active" : ""}`}
           onClick={() => setActiveTab("reports")}
         >
-          Reports ({reports.length + commentReports.length})
+          Reports ({reports.length + commentReports.length + storyReplyReports.length})
         </button>
         <button
           type="button"
@@ -525,10 +527,12 @@ export default function AdminPage({
           </div>
         ) : reportsError ? (
           <StatusCard error={reportsError} onRetry={loadReports} />
-        ) : reports.length === 0 && commentReports.length === 0 ? (
+        ) : reports.length === 0 &&
+            commentReports.length === 0 &&
+            storyReplyReports.length === 0 ? (
           <section className="card empty-state">
             <h2 className="empty-title">No pending reports</h2>
-            <p className="muted">All reported posts and comments have been reviewed.</p>
+            <p className="muted">All reported posts, comments, and replies have been reviewed.</p>
           </section>
         ) : (
           <div className="feed-list">
@@ -704,6 +708,92 @@ export default function AdminPage({
                 </div>
               </article>
             ))}
+
+            {storyReplyReports.map((rep) => {
+              const isSelf =
+                String(rep.reply?.from?.id) === String(currentUser.id);
+              return (
+                <article key={rep.id} className="card admin-report-card">
+                  <div className="admin-card-head">
+                    <div>
+                      <h2 className="offline-item-title">Reported Story Reply</h2>
+                      <p className="muted">
+                        By {rep.reply?.from?.name} · Reason: {rep.reason}
+                      </p>
+                    </div>
+                    <div className="admin-badges">
+                      <span className="outbox-badge failed">Story Reply</span>
+                      {rep.reply?.from?.isBanned ? (
+                        <span className="outbox-badge pending">Banned</span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <p className="comment-text" style={{ marginTop: "8px" }}>
+                    &ldquo;{rep.reply?.text}&rdquo;
+                  </p>
+                  {rep.note ? (
+                    <p className="muted" style={{ marginTop: "6px" }}>
+                      Note from {rep.reporter?.name}: {rep.note}
+                    </p>
+                  ) : null}
+                  <div className="profile-action-row" style={{ marginTop: "12px" }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={actionBusy}
+                      onClick={() =>
+                        runReportAction(
+                          rep.id,
+                          "dismiss",
+                          "Reply report dismissed."
+                        )
+                      }
+                    >
+                      Dismiss
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost-danger btn-sm"
+                      disabled={actionBusy}
+                      onClick={() =>
+                        setConfirmAction({
+                          kind: "report",
+                          reportId: rep.id,
+                          action: "delete",
+                          title: "Delete reported story reply?",
+                          message: "This will permanently remove the private reply.",
+                          confirmLabel: "Delete reply",
+                          successMsg: "Story reply deleted.",
+                        })
+                      }
+                    >
+                      Delete reply
+                    </button>
+                    {!isSelf ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={actionBusy || Boolean(rep.reply?.from?.isBanned)}
+                        onClick={() =>
+                          setConfirmAction({
+                            kind: "report",
+                            reportId: rep.id,
+                            action: "ban_uploader",
+                            title: `Suspend ${rep.reply?.from?.name}?`,
+                            message:
+                              "This user will be banned from logging in, posting, liking, replying, and commenting.",
+                            confirmLabel: "Ban sender",
+                            successMsg: "Sender suspended and report resolved.",
+                          })
+                        }
+                      >
+                        {rep.reply?.from?.isBanned ? "Sender Banned" : "Ban sender"}
+                      </button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )
       ) : null}

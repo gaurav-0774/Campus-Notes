@@ -34,6 +34,21 @@ const viewerSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const likeSchema = new mongoose.Schema(
+  {
+    user: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    likedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false }
+);
+
 const storyTagSchema = new mongoose.Schema(
   {
     subject: {
@@ -113,6 +128,15 @@ const storySchema = new mongoose.Schema({
   viewers: {
     type: [viewerSchema],
     default: [],
+  },
+  likes: {
+    type: [likeSchema],
+    default: [],
+  },
+  likeCount: {
+    type: Number,
+    default: 0,
+    min: 0,
   },
   reportCount: {
     type: Number,

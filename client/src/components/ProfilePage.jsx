@@ -1,20 +1,19 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getFriendlyError, logDevError } from "../utils/errors.js";
 import { normalizePickedFile } from "../utils/files.js";
+import {
+  COURSE_SUGGESTIONS,
+  mergeOptionValues,
+  YEAR_OPTIONS,
+} from "../utils/formOptions.js";
 import Avatar from "./Avatar.jsx";
+import Combobox from "./Combobox.jsx";
 import ConfirmModal from "./ConfirmModal.jsx";
 import FeedList from "./FeedList.jsx";
+import Select from "./Select.jsx";
 import StatusCard from "./StatusCard.jsx";
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
-
-const YEAR_OPTIONS = [
-  "1st Year",
-  "2nd Year",
-  "3rd Year",
-  "4th Year",
-  "Postgrad",
-];
 
 function formatMemberSince(isoDate) {
   if (!isoDate) return "";
@@ -35,6 +34,7 @@ export default function ProfilePage({
   user,
   stats,
   isOnline = true,
+  filterOptions,
   offlineIds,
   offlineProgressMap,
   outboxItems = [],
@@ -74,6 +74,11 @@ export default function ProfilePage({
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+
+  const courseSuggestions = useMemo(
+    () => mergeOptionValues(COURSE_SUGGESTIONS, filterOptions?.courses),
+    [filterOptions?.courses]
+  );
 
   const [name, setName] = useState(user?.name || "");
   const [course, setCourse] = useState(user?.course || "");
@@ -480,30 +485,30 @@ export default function ProfilePage({
             <div className="field-row">
               <div className="field">
                 <label htmlFor="edit-course">Course</label>
-                <input
+                <Combobox
                   id="edit-course"
-                  type="text"
+                  name="course"
+                  placeholder="e.g. B.Tech CSE"
                   value={course}
-                  onChange={(e) => setCourse(e.target.value)}
+                  onChange={setCourse}
+                  options={courseSuggestions}
                   maxLength={80}
+                  ariaLabel="Course"
                   required
                 />
               </div>
 
               <div className="field">
                 <label htmlFor="edit-year">Year</label>
-                <select
+                <Select
                   id="edit-year"
+                  name="year"
                   value={year}
-                  onChange={(e) => setYear(e.target.value)}
+                  onChange={setYear}
+                  options={YEAR_OPTIONS}
+                  ariaLabel="Year"
                   required
-                >
-                  {YEAR_OPTIONS.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
             </div>
 
